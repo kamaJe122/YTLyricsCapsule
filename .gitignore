@@ -1,0 +1,13 @@
+# Gradle & Android Studio
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# Never commit release signing keystores or local APK outputs
+*.jks
+*.keystore
+.keystore.env
+*.apk

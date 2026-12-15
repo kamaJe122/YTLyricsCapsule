@@ -1,0 +1,65 @@
+package com.ytlyricscapsule.app.lyrics
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LrcParserAndTrackCleanerTest {
+
+    @Test
+    fun `cleans YouTube MV title and extracts artist and track`() {
+        val info = TrackCleaner.buildTrackInfo(
+            packageName = "com.google.android.youtube",
+            rawTitle = "周杰倫 Jay Chou【晴天 Sunny Day】-Official Music Video",
+            rawArtist = "杰威爾音樂 JVR Music Official",
+            album = "",
+            durationMs = 269_000L
+        )
+        assertEquals("晴天 Sunny Day", info.cleanTitle)
+        assertEquals("周杰倫 Jay Chou", info.cleanArtist)
+    }
+
+    @Test
+    fun `strips YouTube Music Topic suffix`() {
+        val info = TrackCleaner.buildTrackInfo(
+            packageName = "com.google.android.apps.youtube.music",
+            rawTitle = "Idol (Official Audio)",
+            rawArtist = "YOASOBI - Topic",
+            album = "Idol",
+            durationMs = 213_000L
+        )
+        assertEquals("Idol", info.cleanTitle)
+        assertEquals("YOASOBI", info.cleanArtist)
+    }
+
+    @Test
+    fun `parses synced LRC timestamps and finds active line`() {
+        val sampleLrc = """
+            [00:10.50]故事的小黃花
+            [00:14.20]從出生那年就飄著
+            [00:18.00]童年的盪鞦韆
+        """.trimIndent()
+
+        val lines = LrcParser.parseSyncedLrc(sampleLrc)
+        assertEquals(3, lines.size)
+        assertEquals(10_500L, lines[0].startTimeMs)
+        assertEquals("故事的小黃花", lines[0].text)
+
+        val match = LrcParser.findActiveLine(lines, 15_000L)
+        assertNotNull(match)
+        assertEquals("從出生那年就飄著", match!!.currentText)
+        assertEquals("童年的盪鞦韆", match.nextText)
+    }
+
+    @Test
+    fun `segments long CJK line into Android 16 96dp status chip chunks`() {
+        val longLine = "從出生那年就飄著童年的盪鞦韆隨記憶一直晃到現在"
+        val startChunk = LrcParser.computeNativeStatusChipSegment(longLine, 0.05f)
+        val endChunk = LrcParser.computeNativeStatusChipSegment(longLine, 0.92f)
+
+        assertTrue(startChunk.length in 1..6)
+        assertTrue(endChunk.length in 1..6)
+        assertTrue(startChunk != endChunk)
+    }
+}

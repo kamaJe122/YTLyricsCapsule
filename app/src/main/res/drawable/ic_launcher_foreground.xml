@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sleek YT Music Red Capsule Pill -->
+    <path
+        android:fillColor="#FF0033"
+        android:pathData="M26,40h56c7.73,0 14,6.27 14,14s-6.27,14 -14,14H26c-7.73,0 -14,-6.27 -14,-14s6.27,-14 14,-14z" />
+    <!-- White Play / Music Note inside Capsule -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,47v14l11,-7z" />
+    <!-- Lyric lines inside Capsule -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51,49h26v3.5H51zM51,55.5h19v3.5H51z" />
+</vector>
