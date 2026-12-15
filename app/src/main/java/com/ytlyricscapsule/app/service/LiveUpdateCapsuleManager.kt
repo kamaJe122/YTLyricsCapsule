@@ -14,6 +14,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.ytlyricscapsule.app.MainActivity
 import com.ytlyricscapsule.app.R
+import com.ytlyricscapsule.app.model.CapsuleHorizontalAnchor
 import com.ytlyricscapsule.app.model.CapsuleMode
 import com.ytlyricscapsule.app.model.CapsuleSettings
 import com.ytlyricscapsule.app.model.CapsuleUiState
@@ -32,6 +33,7 @@ object LiveUpdateCapsuleManager {
     private var dismissedTrackKey: String? = null
     private var lastPostedChipText: String = ""
     private var lastPostedLineText: String = ""
+    private var lastPromotedChipState: Boolean = false
     private var lastPostElapsedMs: Long = 0L
     private var isCurrentlyPosted = false
 
@@ -75,9 +77,9 @@ object LiveUpdateCapsuleManager {
         }
 
         val track = state.track ?: return
-        if (dismissedTrackKey == track.uniqueKey) {
+        if (dismissedTrackKey == track.identityKey) {
             return
-        } else if (dismissedTrackKey != null && dismissedTrackKey != track.uniqueKey) {
+        } else if (dismissedTrackKey != null && dismissedTrackKey != track.identityKey) {
             dismissedTrackKey = null
         }
 
@@ -85,15 +87,27 @@ object LiveUpdateCapsuleManager {
         val lineText = state.currentLineText.ifBlank { "${track.cleanTitle} - ${track.cleanArtist}" }
         val now = SystemClock.elapsedRealtime()
 
-        // Avoid redundant Binder IPC spam if neither chip text nor full line changed recently
+        // When user places the custom capsule on the RIGHT or CENTER in DUAL_SMART mode and the
+        // custom overlay is visible, suppress the left-side native status chip so two capsules don't appear at once,
+        // while keeping the rich progress notification card in the shade/lockscreen!
+        val customOverlayActiveElsewhere = settings.capsuleMode == CapsuleMode.DUAL_SMART &&
+            StatusBarCapsuleOverlayManager.isOverlayActivelyDisplayed() &&
+            settings.horizontalAnchor != CapsuleHorizontalAnchor.LEFT
+        val shouldRequestStatusBarChipPromotion = !customOverlayActiveElsewhere
+
         if (isCurrentlyPosted &&
             chipText == lastPostedChipText &&
             lineText == lastPostedLineText &&
+            shouldRequestStatusBarChipPromotion == lastPromotedChipState &&
             now - lastPostElapsedMs < 2500L
         ) {
             return
         }
-        if (isCurrentlyPosted && now - lastPostElapsedMs < MIN_UPDATE_INTERVAL_MS && lineText == lastPostedLineText) {
+        if (isCurrentlyPosted &&
+            now - lastPostElapsedMs < MIN_UPDATE_INTERVAL_MS &&
+            lineText == lastPostedLineText &&
+            shouldRequestStatusBarChipPromotion == lastPromotedChipState
+        ) {
             return
         }
 
@@ -106,7 +120,7 @@ object LiveUpdateCapsuleManager {
             NOTIFICATION_ID,
             Intent(context, LiveUpdateDismissReceiver::class.java).apply {
                 action = LiveUpdateDismissReceiver.ACTION_LIVE_UPDATE_DISMISSED
-                putExtra(LiveUpdateDismissReceiver.EXTRA_TRACK_KEY, track.uniqueKey)
+                putExtra(LiveUpdateDismissReceiver.EXTRA_TRACK_KEY, track.identityKey)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -137,13 +151,12 @@ object LiveUpdateCapsuleManager {
             .setDeleteIntent(deleteIntent)
 
         if (Build.VERSION.SDK_INT >= 36) {
-            // Request Android 16 Live Update promotion & set top-left Status Chip text
-            builder.addExtras(Bundle().apply {
-                putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
-            })
-            // In DUAL_SMART mode, if custom overlay capsule is already active on status bar,
-            // we still populate setShortCriticalText so users can compare or see it when overlay is hidden.
-            builder.setShortCriticalText(chipText)
+            if (shouldRequestStatusBarChipPromotion) {
+                builder.addExtras(Bundle().apply {
+                    putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+                })
+                builder.setShortCriticalText(chipText)
+            }
 
             val progressPermille = (state.songProgress.coerceIn(0f, 1f) * 1000f).toInt()
             val progressStyle = Notification.ProgressStyle()
@@ -162,6 +175,7 @@ object LiveUpdateCapsuleManager {
         nm.notify(NOTIFICATION_ID, builder.build())
         lastPostedChipText = chipText
         lastPostedLineText = lineText
+        lastPromotedChipState = shouldRequestStatusBarChipPromotion
         lastPostElapsedMs = now
         isCurrentlyPosted = true
     }
@@ -183,7 +197,7 @@ object LiveUpdateCapsuleManager {
             "即時動態歌詞膠囊 (Live Updates)",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "於 Android 16+ 狀態列左上角膠囊與鎖定畫面顯示即時同步歌詞"
+            description = "於 Android 16+ 狀態列膠囊與鎖定畫面顯示即時同步歌詞"
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)

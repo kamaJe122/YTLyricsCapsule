@@ -54,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ytlyricscapsule.app.data.SettingsRepository
+import com.ytlyricscapsule.app.model.CapsuleHorizontalAnchor
 import com.ytlyricscapsule.app.model.CapsuleMode
 import com.ytlyricscapsule.app.model.CapsulePositionPreset
 import com.ytlyricscapsule.app.model.CapsuleSettings
@@ -120,7 +122,7 @@ fun MainScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Pixel 左上角狀態列即時同步歌詞",
+                            text = "Pixel 狀態列左右自由定位即時同步歌詞",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -158,24 +160,25 @@ fun MainScreen(
                 onRequestPostNotifications = onRequestPostNotificationPermission
             )
 
-            // 3. Now Playing & Lyrics Sync Status Card
+            // 3. Now Playing & Lyrics Sync Status Card (with live mm:ss clock & quick ±0.5s sync buttons)
             NowPlayingStatusCard(
+                settings = settings,
                 uiState = uiState,
                 onRetryLyrics = {
                     LyricsCoordinator.retryFetchLyrics(context)
-                    Toast.makeText(context, "正在重新搜尋同步歌詞...", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "已清除該曲快取並重新搜尋時間軸歌詞...", Toast.LENGTH_SHORT).show()
                 },
                 onClearCache = {
                     val count = LyricsCoordinator.clearLyricsCache(context)
-                    Toast.makeText(context, "已清除 $count 首快取歌詞", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "已清除 $count 首快取歌詞並重新抓取", Toast.LENGTH_SHORT).show()
                 }
             )
 
-            // 4. Dual Capsule Mode Selector
-            CapsuleModeCard(settings = settings)
-
-            // 5. Top-Left Capsule Position, Size, Theme & Lyric Offset Calibration
+            // 4. Status Bar Position (Left / Center / Right), Size, Theme & Lyric Offset Calibration
             CapsuleCalibrationCard(settings = settings)
+
+            // 5. Dual Capsule Mode Selector
+            CapsuleModeCard(settings = settings)
 
             // 6. Supported Music Apps Filter (YT Music / ReVanced / YouTube)
             SupportedPlayersCard(settings = settings)
@@ -208,7 +211,7 @@ private fun PixelStatusBarPreviewCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Pixel 狀態列左上角模擬預覽",
+                    text = "Pixel 上方狀態列即時模擬預覽",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -259,29 +262,42 @@ private fun PixelStatusBarPreviewCard(
                         .padding(end = 14.dp)
                 )
 
-                // Simulated Lyric Capsule on Top-Left
+                val isNativeOnly = settings.capsuleMode == CapsuleMode.NATIVE_LIVE_UPDATE_ONLY
                 val previewText = when {
-                    settings.capsuleMode == CapsuleMode.NATIVE_LIVE_UPDATE_ONLY ->
-                        uiState.nativeChipShortText.ifBlank { "♪ 歌詞預覽" }
+                    isNativeOnly -> uiState.nativeChipShortText.ifBlank { "♪ 歌詞預覽" }
                     uiState.currentLineText.isNotBlank() -> uiState.currentLineText
-                    else -> "♪ 播放 YT Music 時在此跑歌詞"
+                    else -> "♪ 播放 YT Music 即時跑歌詞"
                 }
 
-                val previewMaxW = if (settings.capsuleMode == CapsuleMode.NATIVE_LIVE_UPDATE_ONLY) {
+                val previewMaxW = if (isNativeOnly) {
                     96.dp
                 } else {
-                    settings.maxWidthDp.coerceIn(72, 185).dp
+                    settings.maxWidthDp.coerceIn(72, 220).dp
                 }
-                val previewX = if (settings.capsuleMode == CapsuleMode.NATIVE_LIVE_UPDATE_ONLY) {
-                    52.dp
+
+                val effectiveAnchor = if (isNativeOnly) {
+                    CapsuleHorizontalAnchor.LEFT
                 } else {
-                    settings.xOffsetDp.coerceIn(0, 140).dp
+                    settings.horizontalAnchor
+                }
+
+                val boxAlignment = when (effectiveAnchor) {
+                    CapsuleHorizontalAnchor.LEFT -> Alignment.CenterStart
+                    CapsuleHorizontalAnchor.CENTER -> Alignment.Center
+                    CapsuleHorizontalAnchor.RIGHT -> Alignment.CenterEnd
+                }
+
+                val signedOffsetX = when {
+                    isNativeOnly -> 52.dp
+                    effectiveAnchor == CapsuleHorizontalAnchor.LEFT -> settings.xOffsetDp.coerceIn(0, 260).dp
+                    effectiveAnchor == CapsuleHorizontalAnchor.RIGHT -> (-settings.xOffsetDp.coerceIn(0, 260)).dp
+                    else -> settings.xOffsetDp.coerceIn(-160, 160).dp
                 }
 
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = previewX)
+                        .align(boxAlignment)
+                        .offset(x = signedOffsetX)
                         .widthIn(min = 64.dp, max = previewMaxW)
                         .height(settings.heightDp.coerceIn(18, 32).dp)
                         .clip(CircleShape)
@@ -370,26 +386,24 @@ private fun PermissionsSetupCard(
                 )
             }
 
-            // 1. Notification Listener (Required to detect YT Music songs & timestamps)
             PermissionRow(
-                title = "1. 通知存取權（偵測 YT Music 正在播放的歌曲）",
+                title = "1. 通知存取權（偵測 YT Music 歌曲與毫秒進度）",
                 subtitle = if (permissions.notificationListenerGranted) {
-                    "已啟用 — 可即時讀取 YouTube Music 曲目與毫秒進度"
+                    "已啟用 — 直接同步系統 MediaSession 精準毫秒進度"
                 } else {
-                    "必開：用於偵測當前播放曲目與時間軸"
+                    "必開：用於偵測當前播放曲目與精準時間軸"
                 },
                 granted = permissions.notificationListenerGranted,
                 actionLabel = "前往開啟",
                 onClick = { PermissionHelper.openNotificationListenerSettings(context) }
             )
 
-            // 2. Accessibility Status Bar Overlay (For Custom Status Bar Capsule over top-left)
             if (needsCustomOverlay) {
                 PermissionRow(
-                    title = "2. 無障礙狀態列圖層（讓小膠囊直接顯示在左上角狀態列上）",
+                    title = "2. 無障礙狀態列圖層（讓小膠囊直接放在狀態列左邊或右邊）",
                     subtitle = when {
                         permissions.accessibilityOverlayGranted ->
-                            "已啟用 — 小膠囊可直接覆蓋或並排在狀態列左上角"
+                            "已啟用 — 小膠囊可自由放狀態列左側或右側"
                         permissions.systemOverlayGranted ->
                             "目前使用一般懸浮窗備援（若要蓋在狀態列最頂層請開啟無障礙）"
                         else ->
@@ -415,7 +429,6 @@ private fun PermissionsSetupCard(
                 }
             }
 
-            // 3. Android 16+ Notifications & Promoted Live Updates
             if (needsNativeLiveUpdate) {
                 PermissionRow(
                     title = "3. 通知權限（發送即時動態歌詞卡）",
@@ -440,7 +453,6 @@ private fun PermissionsSetupCard(
                 }
             }
 
-            // Helpful Pixel Android 15/16/17 Sideloaded APK "Restricted Settings" tip!
             if (!permissions.notificationListenerGranted || (needsCustomOverlay && !permissions.accessibilityOverlayGranted)) {
                 Box(
                     modifier = Modifier
@@ -538,6 +550,7 @@ private fun PermissionRow(
 
 @Composable
 private fun NowPlayingStatusCard(
+    settings: CapsuleSettings,
     uiState: CapsuleUiState,
     onRetryLyrics: () -> Unit,
     onClearCache: () -> Unit
@@ -563,20 +576,18 @@ private fun NowPlayingStatusCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "目前播放與歌詞同步狀態",
+                        text = "目前播放與歌詞時間軸狀態",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                Row {
-                    IconButton(onClick = onRetryLyrics, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "重新抓取歌詞",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                IconButton(onClick = onRetryLyrics, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "重新抓取歌詞",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
@@ -595,9 +606,9 @@ private fun NowPlayingStatusCard(
                 )
 
                 val statusBadge = when (val st = uiState.lyricsStatus) {
-                    is LyricsLoadStatus.Loaded -> "已載入歌詞（${st.lines.size} 行 • ${st.source}）"
-                    is LyricsLoadStatus.Loading -> "正在從 LRCLIB 搜尋時間軸歌詞..."
-                    is LyricsLoadStatus.NotFound -> "未找到對應同步歌詞（目前顯示歌名）"
+                    is LyricsLoadStatus.Loaded -> "已對齊時間軸歌詞（${st.lines.size} 行 • ${st.source}）"
+                    is LyricsLoadStatus.Loading -> "正在從 LRCLIB 搜尋精準時間軸歌詞..."
+                    is LyricsLoadStatus.NotFound -> "此曲暫無對應的同步 LRC 歌詞（僅顯示曲名）"
                     LyricsLoadStatus.Idle -> "準備中"
                 }
                 Text(
@@ -627,12 +638,26 @@ private fun NowPlayingStatusCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = "Android 16 原生膠囊短句分段：「${uiState.nativeChipShortText}」",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                     }
+                }
+
+                // Live mm:ss timer so user can verify exact sync with YT Music player
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${formatTimeMs(uiState.positionMs)} / ${formatTimeMs(uiState.durationMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val sign = if (settings.lyricOffsetMs > 0) "+" else ""
+                    Text(
+                        text = "時間微調：$sign${settings.lyricOffsetMs} ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 LinearProgressIndicator(
@@ -644,6 +669,39 @@ private fun NowPlayingStatusCard(
                     color = Color(0xFFFF0033),
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
+
+                // Quick 1-tap sync offset controls right on the Now Playing card
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            SettingsRepository.update {
+                                it.copy(lyricOffsetMs = (it.lyricOffsetMs - 500).coerceIn(-10_000, 10_000))
+                            }
+                        }
+                    ) {
+                        Text("歌詞慢 0.5 秒 (-500ms)", fontSize = 12.sp)
+                    }
+                    if (settings.lyricOffsetMs != 0) {
+                        TextButton(
+                            onClick = { SettingsRepository.update { it.copy(lyricOffsetMs = 0) } }
+                        ) {
+                            Text("歸零", fontSize = 12.sp)
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            SettingsRepository.update {
+                                it.copy(lyricOffsetMs = (it.lyricOffsetMs + 500).coerceIn(-10_000, 10_000))
+                            }
+                        }
+                    ) {
+                        Text("歌詞快 0.5 秒 (+500ms)", fontSize = 12.sp)
+                    }
+                }
             }
 
             Row(
@@ -651,7 +709,7 @@ private fun NowPlayingStatusCard(
                 horizontalArrangement = Arrangement.End
             ) {
                 Text(
-                    text = "清除本地歌詞快取",
+                    text = "清除全部歌詞快取並重抓",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -662,6 +720,13 @@ private fun NowPlayingStatusCard(
             }
         }
     }
+}
+
+private fun formatTimeMs(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return "%02d:%02d".format(min, sec)
 }
 
 @Composable
@@ -682,7 +747,7 @@ private fun CapsuleModeCard(settings: CapsuleSettings) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "左上角小膠囊顯示模式",
+                    text = "狀態列小膠囊顯示模式",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -730,6 +795,8 @@ private fun CapsuleModeCard(settings: CapsuleSettings) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
+    val context = LocalContext.current
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(22.dp)
@@ -746,15 +813,15 @@ private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "位置校準、外觀與歌詞時間微調",
+                    text = "狀態列左右位置、外觀與歌詞微調",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             }
 
-            // Quick Position Presets for Pixel Status Bar
+            // Quick Position Presets (Both Left & Right sides of Status Bar!)
             Text(
-                text = "左上角快速定位預設",
+                text = "狀態列快速定位（左邊／右邊一鍵切換）",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -764,21 +831,66 @@ private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
             ) {
                 listOf(
                     CapsulePositionPreset.COVER_CLOCK,
-                    CapsulePositionPreset.BESIDE_CLOCK
+                    CapsulePositionPreset.BESIDE_CLOCK,
+                    CapsulePositionPreset.RIGHT_BESIDE_ICONS,
+                    CapsulePositionPreset.RIGHT_CORNER
                 ).forEach { preset ->
                     FilterChip(
                         selected = settings.positionPreset == preset,
                         onClick = {
+                            val switchedFromNativeOnly =
+                                settings.capsuleMode == CapsuleMode.NATIVE_LIVE_UPDATE_ONLY &&
+                                    preset.defaultAnchor != CapsuleHorizontalAnchor.LEFT
                             SettingsRepository.update {
                                 it.copy(
+                                    capsuleMode = if (switchedFromNativeOnly) CapsuleMode.DUAL_SMART else it.capsuleMode,
                                     positionPreset = preset,
+                                    horizontalAnchor = preset.defaultAnchor,
                                     xOffsetDp = preset.defaultXDp,
                                     yOffsetDp = preset.defaultYDp,
                                     maxWidthDp = preset.defaultMaxWidthDp
                                 )
                             }
+                            if (switchedFromNativeOnly) {
+                                Toast.makeText(
+                                    context,
+                                    "已自動切換為「雙模式協同」以支援放置於狀態列右側（請確認已開啟無障礙狀態列圖層）",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                         },
                         label = { Text(preset.label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            // Horizontal Anchor Selector (LEFT / CENTER / RIGHT)
+            Text(
+                text = "水平對齊基準",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CapsuleHorizontalAnchor.entries.forEach { anchor ->
+                    FilterChip(
+                        selected = settings.horizontalAnchor == anchor,
+                        onClick = {
+                            val switchedFromNativeOnly =
+                                settings.capsuleMode == CapsuleMode.NATIVE_LIVE_UPDATE_ONLY &&
+                                    anchor != CapsuleHorizontalAnchor.LEFT
+                            SettingsRepository.update {
+                                it.copy(
+                                    capsuleMode = if (switchedFromNativeOnly) CapsuleMode.DUAL_SMART else it.capsuleMode,
+                                    positionPreset = CapsulePositionPreset.CUSTOM,
+                                    horizontalAnchor = anchor,
+                                    xOffsetDp = if (anchor == CapsuleHorizontalAnchor.CENTER) 0 else it.xOffsetDp.coerceIn(0, 360)
+                                )
+                            }
+                        },
+                        label = { Text(anchor.label, fontSize = 12.sp) }
                     )
                 }
             }
@@ -806,17 +918,29 @@ private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
 
             HorizontalDivider(color = Color(0x1FFFFFFF))
 
-            // Fine-tune Sliders
+            val xLabel = when (settings.horizontalAnchor) {
+                CapsuleHorizontalAnchor.LEFT -> "距離螢幕左邊緣 X"
+                CapsuleHorizontalAnchor.RIGHT -> "距離螢幕右邊緣 X"
+                CapsuleHorizontalAnchor.CENTER -> "中心水平偏移 X"
+            }
+            val xRange = if (settings.horizontalAnchor == CapsuleHorizontalAnchor.CENTER) {
+                -180f..180f
+            } else {
+                0f..360f
+            }
+            val xMin = xRange.start.toInt()
+            val xMax = xRange.endInclusive.toInt()
+
             CalibratedSliderRow(
-                label = "水平位置 X",
+                label = xLabel,
                 valueText = "${settings.xOffsetDp} dp",
-                value = settings.xOffsetDp.toFloat(),
-                range = 0f..180f,
+                value = settings.xOffsetDp.coerceIn(xMin, xMax).toFloat(),
+                range = xRange,
                 onStep = { delta ->
                     SettingsRepository.update {
                         it.copy(
                             positionPreset = CapsulePositionPreset.CUSTOM,
-                            xOffsetDp = (it.xOffsetDp + delta).coerceIn(0, 180)
+                            xOffsetDp = (it.xOffsetDp + delta * 2).coerceIn(xMin, xMax)
                         )
                     }
                 },
@@ -824,7 +948,7 @@ private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
                     SettingsRepository.update {
                         it.copy(
                             positionPreset = CapsulePositionPreset.CUSTOM,
-                            xOffsetDp = v.toInt()
+                            xOffsetDp = v.toInt().coerceIn(xMin, xMax)
                         )
                     }
                 }
@@ -854,13 +978,13 @@ private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
             )
 
             CalibratedSliderRow(
-                label = "膠囊最大寬度（避開中間前鏡頭）",
+                label = "膠囊最大寬度",
                 valueText = "${settings.maxWidthDp} dp",
                 value = settings.maxWidthDp.toFloat(),
-                range = 72f..250f,
+                range = 72f..260f,
                 onStep = { delta ->
                     SettingsRepository.update {
-                        it.copy(maxWidthDp = (it.maxWidthDp + delta * 2).coerceIn(72, 250))
+                        it.copy(maxWidthDp = (it.maxWidthDp + delta * 2).coerceIn(72, 260))
                     }
                 },
                 onValueChange = { v ->
@@ -896,28 +1020,26 @@ private fun CapsuleCalibrationCard(settings: CapsuleSettings) {
 
             HorizontalDivider(color = Color(0x1FFFFFFF))
 
-            // Lyric Timing Offset
             val offsetSign = if (settings.lyricOffsetMs > 0) "+" else ""
             CalibratedSliderRow(
                 label = "歌詞時間軸微調（正數＝提前跑詞）",
                 valueText = "$offsetSign${settings.lyricOffsetMs} ms",
-                value = settings.lyricOffsetMs.toFloat(),
-                range = -2000f..2000f,
+                value = settings.lyricOffsetMs.coerceIn(-10_000, 10_000).toFloat(),
+                range = -10_000f..10_000f,
                 onStep = { delta ->
                     SettingsRepository.update {
-                        it.copy(lyricOffsetMs = (it.lyricOffsetMs + delta * 100).coerceIn(-2000, 2000))
+                        it.copy(lyricOffsetMs = (it.lyricOffsetMs + delta * 100).coerceIn(-10_000, 10_000))
                     }
                 },
                 onValueChange = { v ->
-                    val snapped = ((v / 50f).toInt() * 50).coerceIn(-2000, 2000)
+                    val snapped = ((v / 100f).toInt() * 100).coerceIn(-10_000, 10_000)
                     SettingsRepository.update { it.copy(lyricOffsetMs = snapped) }
                 }
             )
 
-            // Switches
             SettingToggleRow(
                 title = "觸控穿透（推薦開啟）",
-                subtitle = "開啟後手指從左上角往下滑仍可順暢拉下系統通知欄；關閉則點擊小膠囊可跳回 YT Music",
+                subtitle = "開啟後從狀態列往下滑仍可順暢拉下通知／控制中心；關閉則點擊小膠囊可跳回 YT Music",
                 checked = settings.touchPassThrough,
                 onCheckedChange = { checked ->
                     SettingsRepository.update { it.copy(touchPassThrough = checked) }

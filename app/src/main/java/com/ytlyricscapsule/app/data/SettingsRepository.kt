@@ -2,6 +2,7 @@ package com.ytlyricscapsule.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.ytlyricscapsule.app.model.CapsuleHorizontalAnchor
 import com.ytlyricscapsule.app.model.CapsuleMode
 import com.ytlyricscapsule.app.model.CapsulePositionPreset
 import com.ytlyricscapsule.app.model.CapsuleSettings
@@ -51,12 +52,15 @@ object SettingsRepository {
 
         val mode = runCatching { CapsuleMode.valueOf(modeName!!) }.getOrDefault(CapsuleMode.DUAL_SMART)
         val preset = runCatching { CapsulePositionPreset.valueOf(presetName!!) }.getOrDefault(CapsulePositionPreset.COVER_CLOCK)
+        val anchorName = prefs.getString("horizontal_anchor", preset.defaultAnchor.name)
+        val anchor = runCatching { CapsuleHorizontalAnchor.valueOf(anchorName!!) }.getOrDefault(preset.defaultAnchor)
         val theme = runCatching { CapsuleThemeStyle.valueOf(themeName!!) }.getOrDefault(CapsuleThemeStyle.PIXEL_AMOLED_BLACK)
 
         return CapsuleSettings(
             enabled = prefs.getBoolean("enabled", true),
             capsuleMode = mode,
             positionPreset = preset,
+            horizontalAnchor = anchor,
             themeStyle = theme,
             xOffsetDp = prefs.getInt("x_offset_dp", preset.defaultXDp),
             yOffsetDp = prefs.getInt("y_offset_dp", preset.defaultYDp),
@@ -79,6 +83,7 @@ object SettingsRepository {
             .putBoolean("enabled", s.enabled)
             .putString("capsule_mode", s.capsuleMode.name)
             .putString("position_preset", s.positionPreset.name)
+            .putString("horizontal_anchor", s.horizontalAnchor.name)
             .putString("theme_style", s.themeStyle.name)
             .putInt("x_offset_dp", s.xOffsetDp)
             .putInt("y_offset_dp", s.yOffsetDp)

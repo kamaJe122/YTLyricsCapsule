@@ -34,7 +34,7 @@ class LrcParserAndTrackCleanerTest {
     }
 
     @Test
-    fun `parses synced LRC timestamps and finds active line`() {
+    fun `parses synced LRC timestamps, shows intro before first line, and finds active line`() {
         val sampleLrc = """
             [00:10.50]故事的小黃花
             [00:14.20]從出生那年就飄著
@@ -46,7 +46,14 @@ class LrcParserAndTrackCleanerTest {
         assertEquals(10_500L, lines[0].startTimeMs)
         assertEquals("故事的小黃花", lines[0].text)
 
-        val match = LrcParser.findActiveLine(lines, 15_000L)
+        // During early intro (2.0s < 10.5s), must show intro label instead of premature lyric line 1
+        val introMatch = LrcParser.findActiveLine(lines, 2_000L, "晴天")
+        assertNotNull(introMatch)
+        assertTrue(introMatch!!.currentText.contains("前奏"))
+        assertEquals("故事的小黃花", introMatch.nextText)
+
+        // At 15.0s, must match line 2 accurately
+        val match = LrcParser.findActiveLine(lines, 15_000L, "晴天")
         assertNotNull(match)
         assertEquals("從出生那年就飄著", match!!.currentText)
         assertEquals("童年的盪鞦韆", match.nextText)

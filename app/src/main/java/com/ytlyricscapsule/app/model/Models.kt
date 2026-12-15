@@ -3,27 +3,66 @@ package com.ytlyricscapsule.app.model
 enum class CapsuleMode(val title: String, val subtitle: String) {
     DUAL_SMART(
         title = "雙模式協同（推薦 Pixel Android 16/17）",
-        subtitle = "左上角狀態列顯示「自訂寬版歌詞小膠囊」突破字數限制，同時啟用原生 Live Update 鎖屏與通知動態卡"
+        subtitle = "狀態列顯示「自訂寬版歌詞小膠囊」（可自由放左側或右側），同時提供鎖屏與通知中心動態歌詞卡"
     ),
     CUSTOM_OVERLAY_ONLY(
-        title = "自訂狀態列懸浮小膠囊",
-        subtitle = "直接繪製於左上角狀態列，可自由調整寬度、跑馬燈與位置（可選擇覆蓋時鐘或並排）"
+        title = "自訂狀態列懸浮小膠囊（支援放狀態列右邊／左邊）",
+        subtitle = "直接繪製於上方狀態列，無寬度字數限制，可自由選擇靠右或靠左對齊、跑馬燈與微調座標"
     ),
     NATIVE_LIVE_UPDATE_ONLY(
         title = "Android 16+ 原生即時動態膠囊",
-        subtitle = "純系統原生 Status Chip（受系統 96dp 限制，長句將依時間軸自動智慧斷詞輪播）"
+        subtitle = "純系統原生 Status Chip（系統固定於左側且限寬 96dp，長句自動智慧斷詞輪播）"
     )
+}
+
+enum class CapsuleHorizontalAnchor(val label: String) {
+    LEFT("靠左對齊（狀態列左半邊）"),
+    CENTER("置中對齊"),
+    RIGHT("靠右對齊（狀態列右半邊）")
 }
 
 enum class CapsulePositionPreset(
     val label: String,
+    val defaultAnchor: CapsuleHorizontalAnchor,
     val defaultXDp: Int,
     val defaultYDp: Int,
     val defaultMaxWidthDp: Int
 ) {
-    COVER_CLOCK("覆蓋左上時鐘（播放時取代時鐘）", defaultXDp = 8, defaultYDp = 4, defaultMaxWidthDp = 154),
-    BESIDE_CLOCK("時鐘右側並排（避開中間挖孔鏡頭）", defaultXDp = 54, defaultYDp = 4, defaultMaxWidthDp = 112),
-    CUSTOM("自訂微調座標與寬度", defaultXDp = 10, defaultYDp = 4, defaultMaxWidthDp = 150)
+    COVER_CLOCK(
+        label = "左上：覆蓋時鐘",
+        defaultAnchor = CapsuleHorizontalAnchor.LEFT,
+        defaultXDp = 8,
+        defaultYDp = 4,
+        defaultMaxWidthDp = 154
+    ),
+    BESIDE_CLOCK(
+        label = "左上：時鐘右側",
+        defaultAnchor = CapsuleHorizontalAnchor.LEFT,
+        defaultXDp = 54,
+        defaultYDp = 4,
+        defaultMaxWidthDp = 112
+    ),
+    RIGHT_BESIDE_ICONS(
+        label = "右上：鏡頭右方（圖示左側）",
+        defaultAnchor = CapsuleHorizontalAnchor.RIGHT,
+        defaultXDp = 76,
+        defaultYDp = 4,
+        defaultMaxWidthDp = 112
+    ),
+    RIGHT_CORNER(
+        label = "右上：最右上角（覆蓋圖示）",
+        defaultAnchor = CapsuleHorizontalAnchor.RIGHT,
+        defaultXDp = 8,
+        defaultYDp = 4,
+        defaultMaxWidthDp = 154
+    ),
+    CUSTOM(
+        label = "自訂微調位置",
+        defaultAnchor = CapsuleHorizontalAnchor.LEFT,
+        defaultXDp = 10,
+        defaultYDp = 4,
+        defaultMaxWidthDp = 150
+    )
 }
 
 enum class CapsuleThemeStyle(
@@ -60,6 +99,7 @@ data class CapsuleSettings(
     val enabled: Boolean = true,
     val capsuleMode: CapsuleMode = CapsuleMode.DUAL_SMART,
     val positionPreset: CapsulePositionPreset = CapsulePositionPreset.COVER_CLOCK,
+    val horizontalAnchor: CapsuleHorizontalAnchor = CapsuleHorizontalAnchor.LEFT,
     val themeStyle: CapsuleThemeStyle = CapsuleThemeStyle.PIXEL_AMOLED_BLACK,
     val xOffsetDp: Int = 8,
     val yOffsetDp: Int = 4,
@@ -84,6 +124,13 @@ data class TrackInfo(
     val cleanTitle: String = rawTitle,
     val cleanArtist: String = rawArtist
 ) {
+    /**
+     * Track identity excludes duration buckets so delayed metadata duration updates
+     * do not cause erratic state resets, while still re-verifying lyrics when duration arrives.
+     */
+    val identityKey: String
+        get() = "${cleanTitle.lowercase().trim()}|${cleanArtist.lowercase().trim()}"
+
     val uniqueKey: String
         get() = "${cleanTitle.lowercase().trim()}|${cleanArtist.lowercase().trim()}|${durationMs / 1000}"
 }

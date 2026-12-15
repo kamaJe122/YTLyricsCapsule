@@ -19,11 +19,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
  * Central reactive engine coordinating media playback state, LRC timestamp matching,
- * Android 16 Native Live Updates, and the Custom Status Bar Top-Left Capsule Overlay.
+ * Android 16 Native Live Updates, and the Custom Status Bar Capsule Overlay.
  */
 object LyricsCoordinator {
 
@@ -40,10 +41,12 @@ object LyricsCoordinator {
 
     // Real media session state
     private var activeTrack: TrackInfo? = null
-    private var isRealPlaying: Boolean = false
+    private var isSessionActive: Boolean = false
+    private var isAdvancing: Boolean = false
     private var basePositionMs: Long = 0L
-    private var baseElapsedRealtimeMs: Long = 0L
+    private var baseUpdateElapsedMs: Long = 0L
     private var playbackSpeed: Float = 1.0f
+    private var livePositionReader: (() -> Long?)? = null
 
     // Built-in Demo mode state for instant Pixel status bar calibration
     private var isDemoRunning: Boolean = false
@@ -51,22 +54,22 @@ object LyricsCoordinator {
 
     private val demoTrack = TrackInfo(
         packageName = "com.google.android.apps.youtube.music",
-        rawTitle = "左上角歌詞小膠囊測試曲",
+        rawTitle = "狀態列歌詞小膠囊測試曲",
         rawArtist = "YT Music Capsule Demo",
         album = "Pixel Android 16/17",
         durationMs = 32_000L,
-        cleanTitle = "左上角歌詞小膠囊測試曲",
+        cleanTitle = "狀態列歌詞小膠囊測試曲",
         cleanArtist = "YT Music Demo"
     )
 
     private val demoLines = listOf(
-        LyricLine(0L, "♪ 正在測試左上角狀態列歌詞小膠囊"),
-        LyricLine(3600L, "當你播放 YouTube Music 音樂時"),
-        LyricLine(7200L, "歌詞會即時同步跑在螢幕左上角！"),
+        LyricLine(0L, "♪ 正在測試上方狀態列歌詞小膠囊"),
+        LyricLine(3600L, "現在可自由放到狀態列左邊或右邊！"),
+        LyricLine(7200L, "時間軸已直接對齊系統毫秒級進度"),
         LyricLine(11200L, "支援長句自動平滑捲動與進度條顯示"),
         LyricLine(15500L, "Syncing live lyrics right on your Pixel status bar"),
-        LyricLine(20000L, "可隨時拖曳下方滑桿微調 X / Y 位置與寬度"),
-        LyricLine(24500L, "暫停音樂時，小膠囊會自動隱藏恢復時鐘 ✨"),
+        LyricLine(20000L, "可點下方「右上預設」直接移到狀態列右半邊"),
+        LyricLine(24500L, "暫停音樂時，小膠囊會自動隱藏 ✨"),
         LyricLine(28500L, "♪ 測試循環播放中...")
     )
 
@@ -122,13 +125,16 @@ object LyricsCoordinator {
     fun stopDemoMode() {
         if (!isDemoRunning) return
         isDemoRunning = false
-        if (isRealPlaying && activeTrack != null) {
+        if (isSessionActive && activeTrack != null) {
             onMediaSessionUpdate(
                 context = appContext ?: return,
                 track = activeTrack,
-                isPlaying = isRealPlaying,
-                positionMs = currentExtrapolatedRealPosition(),
+                isSessionActive = isSessionActive,
+                isAdvancing = isAdvancing,
+                reportedPositionMs = basePositionMs,
+                lastPositionUpdateElapsedMs = baseUpdateElapsedMs,
                 speed = playbackSpeed,
+                livePositionProvider = livePositionReader,
                 forceRefetch = true
             )
         } else {
@@ -142,44 +148,61 @@ object LyricsCoordinator {
         init(context)
         val track = activeTrack ?: _uiState.value.track ?: return
         if (isDemoRunning) return
-        triggerLyricsFetch(track, forceClearCache = false)
+        lyricsRepository?.evictTrackCache(track)
+        triggerLyricsFetch(track)
     }
 
     fun clearLyricsCache(context: Context): Int {
         init(context)
-        return lyricsRepository?.clearCache() ?: 0
+        val count = lyricsRepository?.clearCache() ?: 0
+        val track = activeTrack
+        if (!isDemoRunning && track != null) {
+            triggerLyricsFetch(track)
+        }
+        return count
     }
 
     fun onMediaSessionUpdate(
         context: Context,
         track: TrackInfo?,
-        isPlaying: Boolean,
-        positionMs: Long,
+        isSessionActive: Boolean,
+        isAdvancing: Boolean,
+        reportedPositionMs: Long,
+        lastPositionUpdateElapsedMs: Long,
         speed: Float,
+        livePositionProvider: (() -> Long?)?,
         forceRefetch: Boolean = false
     ) {
         init(context)
 
         // Real YT Music playback automatically takes over demo mode
-        if (track != null && isPlaying && isDemoRunning) {
+        if (track != null && isSessionActive && isDemoRunning) {
             isDemoRunning = false
         }
-        if (isDemoRunning) {
-            // Keep tracking real state in background variables while demo runs
-            activeTrack = track
-            isRealPlaying = isPlaying
-            basePositionMs = max(0L, positionMs)
-            baseElapsedRealtimeMs = SystemClock.elapsedRealtime()
-            playbackSpeed = if (speed > 0f) speed else 1f
-            return
+
+        val previousTrack = activeTrack
+        val sameIdentity = previousTrack != null && track != null && previousTrack.identityKey == track.identityKey
+
+        // Anchor position to PlaybackState.lastPositionUpdateTime whenever provided by Android MediaSession.
+        // If a player omitted lastPositionUpdateTime (0L), avoid resetting elapsed anchor on metadata-only callbacks!
+        val effectiveAnchorElapsed = when {
+            lastPositionUpdateElapsedMs > 0L -> lastPositionUpdateElapsedMs
+            !sameIdentity || reportedPositionMs != basePositionMs -> SystemClock.elapsedRealtime()
+            baseUpdateElapsedMs > 0L -> baseUpdateElapsedMs
+            else -> SystemClock.elapsedRealtime()
         }
 
-        val previousKey = activeTrack?.uniqueKey
         activeTrack = track
-        isRealPlaying = isPlaying
-        basePositionMs = max(0L, positionMs)
-        baseElapsedRealtimeMs = SystemClock.elapsedRealtime()
+        this.isSessionActive = isSessionActive
+        this.isAdvancing = isAdvancing
+        basePositionMs = max(0L, reportedPositionMs)
+        baseUpdateElapsedMs = effectiveAnchorElapsed
         playbackSpeed = if (speed > 0f) speed else 1f
+        livePositionReader = livePositionProvider
+
+        if (isDemoRunning) {
+            return
+        }
 
         if (track == null) {
             fetchJob?.cancel()
@@ -189,13 +212,28 @@ object LyricsCoordinator {
             return
         }
 
-        val trackChanged = previousKey != track.uniqueKey || forceRefetch
-        if (trackChanged) {
-            LiveUpdateCapsuleManager.resetDismissal()
-            triggerLyricsFetch(track, forceClearCache = false)
+        // Refetch lyrics if song changed OR if YT Music just populated stream duration after initial 0ms metadata
+        val durationJustArrived = sameIdentity &&
+            previousTrack != null &&
+            previousTrack.durationMs <= 0L &&
+            track.durationMs > 5_000L
+        val durationChangedSignificantly = sameIdentity &&
+            previousTrack != null &&
+            previousTrack.durationMs > 0L &&
+            track.durationMs > 0L &&
+            abs(previousTrack.durationMs - track.durationMs) > 4_000L
+
+        if (!sameIdentity || durationJustArrived || durationChangedSignificantly || forceRefetch) {
+            if (!sameIdentity) {
+                LiveUpdateCapsuleManager.resetDismissal()
+            }
+            triggerLyricsFetch(track)
+        } else {
+            // Keep updated duration on current UI state
+            _uiState.value = _uiState.value.copy(track = track, durationMs = max(track.durationMs, _uiState.value.durationMs))
         }
 
-        if (isPlaying) {
+        if (isSessionActive) {
             ensureTickerRunning()
         } else {
             tickerJob?.cancel()
@@ -204,7 +242,7 @@ object LyricsCoordinator {
         recomputeTickAndDispatch(SettingsRepository.settings.value.lyricOffsetMs)
     }
 
-    private fun triggerLyricsFetch(track: TrackInfo, @Suppress("UNUSED_PARAMETER") forceClearCache: Boolean) {
+    private fun triggerLyricsFetch(track: TrackInfo) {
         fetchJob?.cancel()
         _uiState.value = _uiState.value.copy(
             track = track,
@@ -219,8 +257,7 @@ object LyricsCoordinator {
         val repo = lyricsRepository ?: return
         fetchJob = scope.launch {
             val status = repo.fetchLyrics(track)
-            // Verify track hasn't changed while fetching
-            if (!isDemoRunning && activeTrack?.uniqueKey == track.uniqueKey) {
+            if (!isDemoRunning && activeTrack?.identityKey == track.identityKey) {
                 _uiState.value = _uiState.value.copy(lyricsStatus = status)
                 recomputeTickAndDispatch(SettingsRepository.settings.value.lyricOffsetMs)
             }
@@ -231,17 +268,22 @@ object LyricsCoordinator {
         if (tickerJob?.isActive == true) return
         tickerJob = scope.launch {
             while (isActive) {
-                val shouldRun = isDemoRunning || (isRealPlaying && activeTrack != null)
+                val shouldRun = isDemoRunning || (isSessionActive && activeTrack != null)
                 if (!shouldRun) break
                 recomputeTickAndDispatch(SettingsRepository.settings.value.lyricOffsetMs)
-                delay(120L)
+                delay(100L)
             }
         }
     }
 
     private fun currentExtrapolatedRealPosition(): Long {
-        if (!isRealPlaying) return basePositionMs
-        val delta = SystemClock.elapsedRealtime() - baseElapsedRealtimeMs
+        // 1. Prefer live direct read from MediaController.playbackState
+        livePositionReader?.invoke()?.let { livePos ->
+            return livePos
+        }
+        // 2. Fallback to last reported PlaybackState anchor
+        if (!isAdvancing) return basePositionMs
+        val delta = (SystemClock.elapsedRealtime() - baseUpdateElapsedMs).coerceAtLeast(0L)
         return max(0L, basePositionMs + (delta * playbackSpeed).toLong())
     }
 
@@ -249,7 +291,7 @@ object LyricsCoordinator {
         if (isDemoRunning) {
             val rawDemoPos = (SystemClock.elapsedRealtime() - demoStartElapsedMs) % demoTrack.durationMs
             val effectivePos = max(0L, rawDemoPos + lyricOffsetMs)
-            val match = LrcParser.findActiveLine(demoLines, effectivePos)
+            val match = LrcParser.findActiveLine(demoLines, effectivePos, demoTrack.cleanTitle)
             val currentText = match?.currentText ?: demoTrack.cleanTitle
             val lineProg = match?.lineProgress ?: 0f
             val songProg = (rawDemoPos.toFloat() / demoTrack.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -287,7 +329,7 @@ object LyricsCoordinator {
         val status = _uiState.value.lyricsStatus
         val (currentText, nextText, lineProg) = when (status) {
             is LyricsLoadStatus.Loaded -> {
-                val match = LrcParser.findActiveLine(status.lines, effectivePos)
+                val match = LrcParser.findActiveLine(status.lines, effectivePos, track.cleanTitle)
                 if (match != null) {
                     Triple(match.currentText, match.nextText, match.lineProgress)
                 } else {
@@ -299,11 +341,11 @@ object LyricsCoordinator {
             }
             is LyricsLoadStatus.NotFound -> {
                 val fallback = if (track.cleanArtist.isNotBlank()) {
-                    "♪ ${track.cleanTitle} - ${track.cleanArtist}"
+                    "♪ ${track.cleanTitle} • ${track.cleanArtist}"
                 } else {
                     "♪ ${track.cleanTitle}"
                 }
-                Triple(fallback, "暫無同步歌詞", songProg)
+                Triple(fallback, "未找到時間軸同步歌詞", songProg)
             }
             LyricsLoadStatus.Idle -> {
                 Triple("♪ ${track.cleanTitle}", track.cleanArtist, 0f)
@@ -313,7 +355,7 @@ object LyricsCoordinator {
         val chipChunk = LrcParser.computeNativeStatusChipSegment(currentText, lineProg)
 
         _uiState.value = _uiState.value.copy(
-            isPlaying = isRealPlaying,
+            isPlaying = isSessionActive,
             isDemoMode = false,
             track = track,
             currentLineText = currentText,

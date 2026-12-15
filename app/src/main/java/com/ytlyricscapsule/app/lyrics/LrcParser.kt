@@ -1,7 +1,6 @@
 package com.ytlyricscapsule.app.lyrics
 
 import com.ytlyricscapsule.app.model.LyricLine
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -30,7 +29,7 @@ object LrcParser {
             val lastMatch = matches.last()
             val lyricText = line.substring(lastMatch.range.last + 1)
                 .trim()
-                .replace(Regex("""<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>"""), "") // Strip enhanced LRC word tags if present
+                .replace(Regex("""<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>"""), "") // Strip enhanced LRC word tags
                 .trim()
 
             for (match in matches) {
@@ -49,25 +48,12 @@ object LrcParser {
             }
         }
 
-        return entries
+        // Keep genuine timed entries (must contain at least one non-empty lyric line)
+        val sorted = entries
             .sortedBy { it.startTimeMs }
             .distinctBy { "${it.startTimeMs}_${it.text}" }
-    }
 
-    /**
-     * Fallback when only unsynced plain lyrics are available: evenly spaces lines across duration.
-     */
-    fun buildEstimatedLinesFromPlainLyrics(plainLyrics: String, durationMs: Long): List<LyricLine> {
-        val cleanLines = plainLyrics.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("[") }
-        if (cleanLines.isEmpty()) return emptyList()
-
-        val effectiveDuration = if (durationMs > 15_000L) durationMs - 5_000L else cleanLines.size * 3500L
-        val stepMs = max(2200L, effectiveDuration / cleanLines.size)
-        return cleanLines.mapIndexed { index, text ->
-            LyricLine(startTimeMs = index * stepMs, text = text)
-        }
+        return if (sorted.any { it.text.isNotBlank() }) sorted else emptyList()
     }
 
     data class ActiveLineMatch(
@@ -77,13 +63,44 @@ object LrcParser {
         val lineProgress: Float
     )
 
-    fun findActiveLine(lines: List<LyricLine>, positionMs: Long): ActiveLineMatch? {
+    fun findActiveLine(
+        lines: List<LyricLine>,
+        positionMs: Long,
+        trackTitle: String = ""
+    ): ActiveLineMatch? {
         if (lines.isEmpty()) return null
+
+        // Skip leading blank spacer lines at 00:00 if actual first sung line starts later
+        val firstSungIdx = lines.indexOfFirst { it.text.isNotBlank() }.takeIf { it >= 0 } ?: 0
+        val firstSungLine = lines[firstSungIdx]
+
+        // Before the first sung lyric timestamp: show instrumental intro indicator instead of jumping straight into line 1!
+        if (positionMs < firstSungLine.startTimeMs) {
+            val remainingIntroMs = firstSungLine.startTimeMs - positionMs
+            val progress = if (firstSungLine.startTimeMs > 0L) {
+                (positionMs.toFloat() / firstSungLine.startTimeMs.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val introDisplay = if (remainingIntroMs <= 1200L) {
+                "♪ 準備：${firstSungLine.text}"
+            } else if (trackTitle.isNotBlank()) {
+                "♪ $trackTitle（前奏）"
+            } else {
+                "♪ 前奏演奏中..."
+            }
+            return ActiveLineMatch(
+                index = -1,
+                currentText = introDisplay,
+                nextText = firstSungLine.text,
+                lineProgress = progress
+            )
+        }
 
         // Binary search for latest line with startTimeMs <= positionMs
         var low = 0
         var high = lines.lastIndex
-        var foundIdx = -1
+        var foundIdx = firstSungIdx
 
         while (low <= high) {
             val mid = (low + high) ushr 1
@@ -95,28 +112,18 @@ object LrcParser {
             }
         }
 
-        if (foundIdx == -1) {
-            val firstStart = lines.first().startTimeMs
-            val progress = if (firstStart > 0) (positionMs.toFloat() / firstStart).coerceIn(0f, 1f) else 0f
-            return ActiveLineMatch(
-                index = -1,
-                currentText = "♪ ${lines.first().text}",
-                nextText = lines.getOrNull(1)?.text.orEmpty(),
-                lineProgress = progress
-            )
-        }
-
         val current = lines[foundIdx]
-        val next = lines.getOrNull(foundIdx + 1)
-        val endMs = next?.startTimeMs ?: (current.startTimeMs + 4500L)
+        val nextNonBlank = lines.subList(foundIdx + 1, lines.size).firstOrNull { it.text.isNotBlank() }
+        val immediateNext = lines.getOrNull(foundIdx + 1)
+        val endMs = immediateNext?.startTimeMs ?: (current.startTimeMs + 4500L)
         val span = max(400L, endMs - current.startTimeMs)
         val progress = ((positionMs - current.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
 
-        val displayCurrent = current.text.ifBlank { "♪ ・・・" }
+        val displayCurrent = current.text.ifBlank { "♪ 間奏中..." }
         return ActiveLineMatch(
             index = foundIdx,
             currentText = displayCurrent,
-            nextText = next?.text.orEmpty(),
+            nextText = nextNonBlank?.text.orEmpty(),
             lineProgress = progress
         )
     }
@@ -131,7 +138,6 @@ object LrcParser {
         val trimmed = fullLine.trim()
         if (trimmed.isEmpty()) return "♪"
 
-        // Estimate visual width units: CJK/fullwidth = 2 units, ASCII = 1 unit. Target <= 11 units (~5.5 CJK chars).
         val maxUnitsPerChunk = 11
         val chunks = mutableListOf<String>()
         val sb = StringBuilder()
@@ -142,7 +148,6 @@ object LrcParser {
             val ch = trimmed[i]
             val charUnits = if (ch.code > 0x2E7F) 2 else 1
 
-            // Prefer breaking on whitespace for Latin words
             if (currentUnits + charUnits > maxUnitsPerChunk && sb.isNotEmpty()) {
                 val spaceIdx = sb.lastIndexOf(' ')
                 if (spaceIdx >= sb.length / 2 && ch.code <= 0x2E7F) {
@@ -172,7 +177,6 @@ object LrcParser {
         if (validChunks.isEmpty()) return "♪"
         if (validChunks.size == 1) return validChunks.first()
 
-        // Advance slightly ahead of raw end so the last segment has plenty of reading time
         val effectiveProgress = (lineProgress * 1.12f).coerceIn(0f, 0.999f)
         val idx = min(validChunks.lastIndex, (effectiveProgress * validChunks.size).toInt())
         return validChunks[idx]

@@ -7,6 +7,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.ytlyricscapsule.app.data.SettingsRepository
@@ -19,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Listens to active Android MediaSessions from YouTube Music, YT Music ReVanced,
- * and YouTube to extract track title, artist, duration, and millisecond playback position.
+ * and YouTube to extract track title, artist, duration, and authoritative millisecond playback position.
  */
 class MediaNotificationListenerService : NotificationListenerService() {
 
@@ -79,9 +80,12 @@ class MediaNotificationListenerService : NotificationListenerService() {
         LyricsCoordinator.onMediaSessionUpdate(
             context = applicationContext,
             track = null,
-            isPlaying = false,
-            positionMs = 0L,
-            speed = 1f
+            isSessionActive = false,
+            isAdvancing = false,
+            reportedPositionMs = 0L,
+            lastPositionUpdateElapsedMs = 0L,
+            speed = 1f,
+            livePositionProvider = null
         )
         super.onListenerDisconnected()
     }
@@ -122,8 +126,8 @@ class MediaNotificationListenerService : NotificationListenerService() {
             .orEmpty()
 
         // Prefer actively playing YouTube Music session first, then paused allowed session
-        val best = allowed.firstOrNull { it.playbackState?.isActivelyPlaying() == true && isYtMusicPackage(it.packageName) }
-            ?: allowed.firstOrNull { it.playbackState?.isActivelyPlaying() == true }
+        val best = allowed.firstOrNull { it.playbackState?.isSessionVisible() == true && isYtMusicPackage(it.packageName) }
+            ?: allowed.firstOrNull { it.playbackState?.isSessionVisible() == true }
             ?: allowed.firstOrNull { isYtMusicPackage(it.packageName) }
             ?: allowed.firstOrNull()
 
@@ -144,9 +148,12 @@ class MediaNotificationListenerService : NotificationListenerService() {
             LyricsCoordinator.onMediaSessionUpdate(
                 context = applicationContext,
                 track = null,
-                isPlaying = false,
-                positionMs = 0L,
-                speed = 1f
+                isSessionActive = false,
+                isAdvancing = false,
+                reportedPositionMs = 0L,
+                lastPositionUpdateElapsedMs = 0L,
+                speed = 1f,
+                livePositionProvider = null
             )
             return
         }
@@ -162,9 +169,12 @@ class MediaNotificationListenerService : NotificationListenerService() {
             LyricsCoordinator.onMediaSessionUpdate(
                 context = applicationContext,
                 track = null,
-                isPlaying = false,
-                positionMs = 0L,
-                speed = 1f
+                isSessionActive = false,
+                isAdvancing = false,
+                reportedPositionMs = 0L,
+                lastPositionUpdateElapsedMs = 0L,
+                speed = 1f,
+                livePositionProvider = null
             )
             return
         }
@@ -186,16 +196,23 @@ class MediaNotificationListenerService : NotificationListenerService() {
             durationMs = duration
         )
 
-        val isPlaying = playbackState?.isActivelyPlaying() == true
-        val pos = playbackState?.position?.coerceAtLeast(0L) ?: 0L
+        val isSessionActive = playbackState?.isSessionVisible() == true
+        val isAdvancing = playbackState?.state == PlaybackState.STATE_PLAYING
+        val reportedPos = playbackState?.position?.takeIf { it >= 0L } ?: 0L
+        val lastUpdateElapsed = playbackState?.lastPositionUpdateTime?.coerceAtLeast(0L) ?: 0L
         val speed = playbackState?.playbackSpeed?.takeIf { it > 0f } ?: 1f
 
         LyricsCoordinator.onMediaSessionUpdate(
             context = applicationContext,
             track = track,
-            isPlaying = isPlaying,
-            positionMs = pos,
-            speed = speed
+            isSessionActive = isSessionActive,
+            isAdvancing = isAdvancing,
+            reportedPositionMs = reportedPos,
+            lastPositionUpdateElapsedMs = lastUpdateElapsed,
+            speed = speed,
+            livePositionProvider = {
+                computeAuthoritativePositionMs(boundController?.playbackState)
+            }
         )
     }
 
@@ -209,6 +226,27 @@ class MediaNotificationListenerService : NotificationListenerService() {
     private fun isYtMusicPackage(pkg: String): Boolean =
         pkg.contains("youtube.music", ignoreCase = true)
 
-    private fun PlaybackState.isActivelyPlaying(): Boolean =
+    private fun PlaybackState.isSessionVisible(): Boolean =
         state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+
+    companion object {
+        /**
+         * Computes exact real-time playback position using Android's authoritative
+         * [PlaybackState.getLastPositionUpdateTime] (`SystemClock.elapsedRealtime()` timebase).
+         * Never resets or drifts when `onMetadataChanged` fires mid-song, and freezes cleanly during buffering.
+         */
+        fun computeAuthoritativePositionMs(ps: PlaybackState?): Long? {
+            if (ps == null) return null
+            val rawPos = ps.position
+            if (rawPos < 0L) return null
+            val lastUpdate = ps.lastPositionUpdateTime
+            return if (ps.state == PlaybackState.STATE_PLAYING && lastUpdate > 0L) {
+                val delta = (SystemClock.elapsedRealtime() - lastUpdate).coerceAtLeast(0L)
+                val spd = ps.playbackSpeed.takeIf { it > 0f } ?: 1f
+                (rawPos + (delta * spd).toLong()).coerceAtLeast(0L)
+            } else {
+                rawPos.coerceAtLeast(0L)
+            }
+        }
+    }
 }

@@ -12,15 +12,16 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.WindowManager
 import com.ytlyricscapsule.app.MainActivity
+import com.ytlyricscapsule.app.model.CapsuleHorizontalAnchor
 import com.ytlyricscapsule.app.model.CapsuleMode
 import com.ytlyricscapsule.app.model.CapsuleSettings
 import com.ytlyricscapsule.app.model.CapsuleUiState
 import java.lang.ref.WeakReference
 
 /**
- * Manages the top-left status bar custom capsule window.
+ * Manages the top status bar custom capsule window (supports Left, Center, and Right status bar placement).
  * - Prefers [StatusBarCapsuleAccessibilityService] (`TYPE_ACCESSIBILITY_OVERLAY`) which draws
- *   directly on top of the Android 16/17 status bar layer (over or beside the top-left clock).
+ *   directly on top of the Android 16/17 status bar layer.
  * - Automatically falls back to `TYPE_APPLICATION_OVERLAY` if `SYSTEM_ALERT_WINDOW` is granted
  *   and Accessibility is not yet enabled.
  */
@@ -38,7 +39,6 @@ object StatusBarCapsuleOverlayManager {
     fun onAccessibilityServiceConnected(service: AccessibilityService) {
         mainHandler.post {
             accessibilityServiceRef = WeakReference(service)
-            // Upgrade window from fallback overlay to status-bar accessibility overlay if needed
             if (activePillView != null && activeWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
                 removeOverlayInternal()
             }
@@ -56,6 +56,8 @@ object StatusBarCapsuleOverlayManager {
     }
 
     fun isAccessibilityConnected(): Boolean = accessibilityServiceRef?.get() != null
+
+    fun isOverlayActivelyDisplayed(): Boolean = activePillView != null
 
     fun sync(appContext: Context, state: CapsuleUiState, settings: CapsuleSettings) {
         mainHandler.post {
@@ -144,11 +146,17 @@ object StatusBarCapsuleOverlayManager {
         pill.applySettings(settings)
         pill.updateLyric(text, lineProgress)
 
+        val newGravity = resolveWindowGravity(settings.horizontalAnchor)
         val newX = dpToPx(hostContext, settings.xOffsetDp)
         val newY = dpToPx(hostContext, settings.yOffsetDp)
         val desiredFlags = buildWindowFlags(settings.touchPassThrough)
 
-        if (oldParams.x != newX || oldParams.y != newY || oldParams.flags != desiredFlags) {
+        if (oldParams.gravity != newGravity ||
+            oldParams.x != newX ||
+            oldParams.y != newY ||
+            oldParams.flags != desiredFlags
+        ) {
+            oldParams.gravity = newGravity
             oldParams.x = newX
             oldParams.y = newY
             oldParams.flags = desiredFlags
@@ -168,7 +176,7 @@ object StatusBarCapsuleOverlayManager {
             buildWindowFlags(settings.touchPassThrough),
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
+            gravity = resolveWindowGravity(settings.horizontalAnchor)
             x = dpToPx(context, settings.xOffsetDp)
             y = dpToPx(context, settings.yOffsetDp)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -182,6 +190,16 @@ object StatusBarCapsuleOverlayManager {
         }
     }
 
+    private fun resolveWindowGravity(anchor: CapsuleHorizontalAnchor): Int {
+        val horizontal = when (anchor) {
+            CapsuleHorizontalAnchor.LEFT -> Gravity.START
+            CapsuleHorizontalAnchor.CENTER -> Gravity.CENTER_HORIZONTAL
+            CapsuleHorizontalAnchor.RIGHT -> Gravity.END
+        }
+        return Gravity.TOP or horizontal
+    }
+
+    @Suppress("DEPRECATION")
     private fun buildWindowFlags(touchPassThrough: Boolean): Int {
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
