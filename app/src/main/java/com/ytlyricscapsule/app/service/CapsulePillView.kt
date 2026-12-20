@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
 import android.view.animation.LinearInterpolator
@@ -49,10 +50,12 @@ class CapsulePillView(context: Context) : View(context) {
     private var capsuleHeightPx: Int = dp(24f).toInt()
 
     private var measuredTextWidth: Float = 0f
-    private var marqueeOffsetPx: Float = 0f
     private var eqPhase: Float = 0f
 
-    private var marqueeAnimator: ValueAnimator? = null
+    /** Uptime when the current lyric text appeared; the marquee position is derived from it on every frame. */
+    private var marqueeStartUptimeMs: Long = SystemClock.uptimeMillis()
+    /** How long the current lyric line lasts in the song (0 = unknown). */
+    private var lineDurationMs: Long = 0L
     private val eqAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
         duration = 1100L
         repeatCount = ValueAnimator.INFINITE
@@ -73,24 +76,37 @@ class CapsulePillView(context: Context) : View(context) {
         borderPaint.color = style.borderColorArgb
         accentPaint.color = style.accentColorArgb
         textPaint.color = style.textColorArgb
-        textPaint.textSize = sp(settings.fontSizeSp.toFloat())
-
-        maxCapsuleWidthPx = dp(settings.maxWidthDp.toFloat()).toInt()
-        capsuleHeightPx = dp(settings.heightDp.toFloat()).toInt()
+        val newTextSize = sp(settings.fontSizeSp.toFloat())
+        val newMaxWidth = dp(settings.maxWidthDp.toFloat()).toInt()
+        val newHeight = dp(settings.heightDp.toFloat()).toInt()
+        val sizeChanged = newTextSize != textPaint.textSize ||
+            newMaxWidth != maxCapsuleWidthPx ||
+            newHeight != capsuleHeightPx
+        textPaint.textSize = newTextSize
+        maxCapsuleWidthPx = newMaxWidth
+        capsuleHeightPx = newHeight
         showProgressBar = settings.showProgressBarInCapsule
 
-        recalculateTextAndMarquee(resetMarquee = false)
-        requestLayout()
+        // Called on every 100ms tick: only re-measure / re-layout when a size actually changed,
+        // and never restart the marquee here (restarting it each tick kept it frozen at the start).
+        if (sizeChanged) {
+            measuredTextWidth = textPaint.measureText(lyricText)
+            requestLayout()
+        }
         invalidate()
     }
 
-    fun updateLyric(text: String, progress: Float) {
+    fun updateLyric(text: String, progress: Float, lineDurationMs: Long = 0L) {
         val textChanged = text != lyricText
         lyricText = text
         lineProgress = progress.coerceIn(0f, 1f)
         if (textChanged) {
-            recalculateTextAndMarquee(resetMarquee = true)
+            this.lineDurationMs = lineDurationMs.coerceAtLeast(0L)
+            measuredTextWidth = textPaint.measureText(lyricText)
+            marqueeStartUptimeMs = SystemClock.uptimeMillis()
             requestLayout()
+        } else if (lineDurationMs > 0L) {
+            this.lineDurationMs = lineDurationMs
         }
         invalidate()
     }
@@ -102,7 +118,6 @@ class CapsulePillView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         eqAnimator.cancel()
-        marqueeAnimator?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -156,10 +171,14 @@ class CapsulePillView(context: Context) : View(context) {
 
         canvas.save()
         canvas.clipRect(textStartX, 0f, textEndX, h)
-        if (measuredTextWidth <= availableWidth) {
+        val overflow = measuredTextWidth - availableWidth
+        if (overflow <= dp(2f)) {
             canvas.drawText(lyricText, textStartX, baselineY, textPaint)
         } else {
-            canvas.drawText(lyricText, textStartX - marqueeOffsetPx, baselineY, textPaint)
+            val offset = computeMarqueeOffset(overflow + dp(6f))
+            canvas.drawText(lyricText, textStartX - offset, baselineY, textPaint)
+            // Keep frames coming while scrolling even if the EQ animator is paused.
+            postInvalidateOnAnimation()
         }
         canvas.restore()
 
@@ -180,35 +199,30 @@ class CapsulePillView(context: Context) : View(context) {
         }
     }
 
-    private fun recalculateTextAndMarquee(resetMarquee: Boolean) {
-        measuredTextWidth = textPaint.measureText(lyricText)
-        val availableWidth = max(1f, maxCapsuleWidthPx - dp(30f))
-        val overflow = measuredTextWidth - availableWidth
-
-        if (resetMarquee) {
-            marqueeAnimator?.cancel()
-            marqueeOffsetPx = 0f
-        }
-
-        if (overflow > dp(3f)) {
-            if (resetMarquee || marqueeAnimator == null || marqueeAnimator?.isRunning != true) {
-                marqueeAnimator?.cancel()
-                val scrollDuration = (1800L + (overflow / dp(1f) * 28f).toLong()).coerceIn(2000L, 6500L)
-                marqueeAnimator = ValueAnimator.ofFloat(0f, overflow + dp(8f)).apply {
-                    startDelay = 450L
-                    duration = scrollDuration
-                    interpolator = LinearInterpolator()
-                    addUpdateListener {
-                        marqueeOffsetPx = it.animatedValue as Float
-                        invalidate()
-                    }
-                    start()
-                }
-            }
+    /**
+     * Time-based marquee that adapts to the capsule's real width:
+     * wait briefly → scroll the hidden part into view → hold at the end → jump back and repeat.
+     * The scroll speed is fitted to how long the lyric line lasts, so the whole line is read
+     * before the next one starts (bounded so it is never unreadably fast or uselessly slow).
+     */
+    private fun computeMarqueeOffset(scrollDistancePx: Float): Float {
+        val distanceDp = scrollDistancePx / dp(1f)
+        val fastestMs = (distanceDp * 9f).toLong()   // ≈110 dp/s
+        val slowestMs = (distanceDp * 40f).toLong()  // ≈25 dp/s
+        val scrollMs = if (lineDurationMs > 0L) {
+            (lineDurationMs - MARQUEE_START_DELAY_MS - MARQUEE_END_HOLD_MS).coerceIn(fastestMs, slowestMs)
         } else {
-            marqueeAnimator?.cancel()
-            marqueeOffsetPx = 0f
+            (distanceDp * 22f).toLong()
+        }.coerceAtLeast(300L)
+
+        val cycleMs = MARQUEE_START_DELAY_MS + scrollMs + MARQUEE_LOOP_HOLD_MS
+        val t = (SystemClock.uptimeMillis() - marqueeStartUptimeMs).coerceAtLeast(0L) % cycleMs
+        val fraction = when {
+            t < MARQUEE_START_DELAY_MS -> 0f
+            t < MARQUEE_START_DELAY_MS + scrollMs -> (t - MARQUEE_START_DELAY_MS).toFloat() / scrollMs
+            else -> 1f
         }
+        return scrollDistancePx * fraction
     }
 
     private fun dp(value: Float): Float =
@@ -216,4 +230,10 @@ class CapsulePillView(context: Context) : View(context) {
 
     private fun sp(value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+
+    private companion object {
+        const val MARQUEE_START_DELAY_MS = 500L
+        const val MARQUEE_END_HOLD_MS = 400L
+        const val MARQUEE_LOOP_HOLD_MS = 1500L
+    }
 }

@@ -75,6 +75,26 @@
             android:name=".service.LiveUpdateDismissReceiver"
             android:exported="false" />
 
+        <!-- Lyrics notification buttons: timing ±0.5s / turn capsule off -->
+        <receiver
+            android:name=".service.CapsuleControlReceiver"
+            android:exported="false" />
+
+        <!-- Quick Settings tile in the pull-down shade: turn the lyrics capsule on/off -->
+        <service
+            android:name=".service.CapsuleToggleTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lyrics_note"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <!-- FileProvider for in-app APK update installation -->
         <provider
             android:name="androidx.core.content.FileProvider"

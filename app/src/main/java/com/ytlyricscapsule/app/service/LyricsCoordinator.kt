@@ -48,6 +48,10 @@ object LyricsCoordinator {
     private var playbackSpeed: Float = 1.0f
     private var livePositionReader: (() -> Long?)? = null
 
+    /** Song-time (ms) until the displayed lyric changes next; used to schedule a precise tick. */
+    private var nextLineChangeInMs: Long? = null
+    private const val TICK_INTERVAL_MS = 100L
+
     // Built-in Demo mode state for instant Pixel status bar calibration
     private var isDemoRunning: Boolean = false
     private var demoStartElapsedMs: Long = 0L
@@ -271,7 +275,14 @@ object LyricsCoordinator {
                 val shouldRun = isDemoRunning || (isSessionActive && activeTrack != null)
                 if (!shouldRun) break
                 recomputeTickAndDispatch(SettingsRepository.settings.value.lyricOffsetMs)
-                delay(100L)
+                // Wake up exactly when the next lyric line starts (instead of up to 100ms late).
+                val untilNext = nextLineChangeInMs
+                val wait = if (untilNext != null && untilNext in 1L until TICK_INTERVAL_MS) {
+                    (untilNext / playbackSpeed.coerceAtLeast(0.25f)).toLong().coerceAtLeast(8L)
+                } else {
+                    TICK_INTERVAL_MS
+                }
+                delay(wait)
             }
         }
     }
@@ -294,6 +305,7 @@ object LyricsCoordinator {
             val match = LrcParser.findActiveLine(demoLines, effectivePos, demoTrack.cleanTitle)
             val currentText = match?.currentText ?: demoTrack.cleanTitle
             val lineProg = match?.lineProgress ?: 0f
+            nextLineChangeInMs = match?.nextChangeAtMs?.let { it - effectivePos }
             val songProg = (rawDemoPos.toFloat() / demoTrack.durationMs.toFloat()).coerceIn(0f, 1f)
 
             _uiState.value = _uiState.value.copy(
@@ -304,6 +316,7 @@ object LyricsCoordinator {
                 nextLineText = match?.nextText.orEmpty(),
                 nativeChipShortText = LrcParser.computeNativeStatusChipSegment(currentText, lineProg),
                 lineProgress = lineProg,
+                currentLineDurationMs = match?.lineDurationMs ?: 0L,
                 songProgress = songProg,
                 positionMs = rawDemoPos,
                 durationMs = demoTrack.durationMs
@@ -327,10 +340,14 @@ object LyricsCoordinator {
         val songProg = if (duration > 0L) (rawPos.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
 
         val status = _uiState.value.lyricsStatus
+        var lineDurationMs = 0L
+        nextLineChangeInMs = null
         val (currentText, nextText, lineProg) = when (status) {
             is LyricsLoadStatus.Loaded -> {
                 val match = LrcParser.findActiveLine(status.lines, effectivePos, track.cleanTitle)
                 if (match != null) {
+                    lineDurationMs = match.lineDurationMs
+                    nextLineChangeInMs = match.nextChangeAtMs?.let { it - effectivePos }
                     Triple(match.currentText, match.nextText, match.lineProgress)
                 } else {
                     Triple("♪ ${track.cleanTitle}", track.cleanArtist, 0f)
@@ -362,6 +379,7 @@ object LyricsCoordinator {
             nextLineText = nextText,
             nativeChipShortText = chipChunk,
             lineProgress = lineProg,
+            currentLineDurationMs = lineDurationMs,
             songProgress = songProg,
             positionMs = rawPos,
             durationMs = duration

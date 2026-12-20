@@ -60,7 +60,11 @@ object LrcParser {
         val index: Int,
         val currentText: String,
         val nextText: String,
-        val lineProgress: Float
+        val lineProgress: Float,
+        /** How long this line stays on screen (ms). */
+        val lineDurationMs: Long = 0L,
+        /** Song position (ms) at which the displayed line changes next, or null if none. */
+        val nextChangeAtMs: Long? = null
     )
 
     fun findActiveLine(
@@ -93,7 +97,9 @@ object LrcParser {
                 index = -1,
                 currentText = introDisplay,
                 nextText = firstSungLine.text,
-                lineProgress = progress
+                lineProgress = progress,
+                lineDurationMs = remainingIntroMs,
+                nextChangeAtMs = if (remainingIntroMs > 1200L) firstSungLine.startTimeMs - 1200L else firstSungLine.startTimeMs
             )
         }
 
@@ -124,7 +130,9 @@ object LrcParser {
             index = foundIdx,
             currentText = displayCurrent,
             nextText = nextNonBlank?.text.orEmpty(),
-            lineProgress = progress
+            lineProgress = progress,
+            lineDurationMs = span,
+            nextChangeAtMs = immediateNext?.startTimeMs
         )
     }
 

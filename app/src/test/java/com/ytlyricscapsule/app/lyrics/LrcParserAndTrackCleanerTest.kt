@@ -69,4 +69,22 @@ class LrcParserAndTrackCleanerTest {
         assertTrue(endChunk.length in 1..6)
         assertTrue(startChunk != endChunk)
     }
+
+    @Test
+    fun `reports line duration and next change time for precise ticks`() {
+        val lines = LrcParser.parseSyncedLrc("[00:10.00]第一句\n[00:13.50]第二句\n[00:20.00]第三句")
+
+        val match = LrcParser.findActiveLine(lines, 12_000L, "測試")!!
+        assertEquals("第一句", match.currentText)
+        assertEquals(3_500L, match.lineDurationMs)
+        assertEquals(13_500L, match.nextChangeAtMs)
+
+        // Intro: the display switches to the "準備：" hint 1.2s before the first line
+        val intro = LrcParser.findActiveLine(lines, 2_000L, "測試")!!
+        assertEquals(8_800L, intro.nextChangeAtMs)
+
+        // Last line has no next change
+        val last = LrcParser.findActiveLine(lines, 25_000L, "測試")!!
+        assertEquals(null, last.nextChangeAtMs)
+    }
 }

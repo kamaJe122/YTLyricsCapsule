@@ -17,12 +17,13 @@ import kotlin.math.abs
 
 class LyricsRepository(context: Context) {
 
-    // Bump cache directory to v2 and purge v1 cache (which could store unsynced estimated timestamps)
-    private val cacheDir = File(context.applicationContext.filesDir, "lyrics_cache_v2").apply {
+    // v3: purge older caches, which could hold lyrics matched to a different cut of the song
+    // (up to 16–20s longer/shorter), the main cause of lyrics running early or late.
+    private val cacheDir = File(context.applicationContext.filesDir, "lyrics_cache_v3").apply {
         if (!exists()) mkdirs()
-        val legacyV1 = File(context.applicationContext.filesDir, "lyrics_cache")
-        if (legacyV1.exists()) {
-            runCatching { legacyV1.deleteRecursively() }
+        for (legacy in listOf("lyrics_cache", "lyrics_cache_v2")) {
+            val dir = File(context.applicationContext.filesDir, legacy)
+            if (dir.exists()) runCatching { dir.deleteRecursively() }
         }
     }
 
@@ -88,10 +89,10 @@ class LyricsRepository(context: Context) {
             val body = httpGet(url) ?: return null
             val obj = JSONObject(body)
 
-            // Reject if duration differs by more than 16s (e.g. MV drama cut vs studio track)
+            // Reject a different cut of the song (MV intro, radio edit…): its timestamps would drift.
             val itemDurationSec = obj.optDouble("duration", 0.0)
             val targetSec = track.durationMs / 1000.0
-            if (targetSec > 10.0 && itemDurationSec > 10.0 && abs(targetSec - itemDurationSec) > 16.0) {
+            if (targetSec > 10.0 && itemDurationSec > 10.0 && abs(targetSec - itemDurationSec) > MAX_EXACT_DURATION_DIFF_SEC) {
                 return null
             }
 
@@ -138,13 +139,11 @@ class LyricsRepository(context: Context) {
                 var durationScore = 0
                 if (targetSec > 10.0 && itemDuration > 10.0) {
                     val diff = abs(targetSec - itemDuration)
-                    if (diff > 20.0) continue // Reject wrong cut / TV-size / long drama MV mismatch
+                    if (diff > MAX_SEARCH_DURATION_DIFF_SEC) continue // Different cut → timestamps would be off
                     durationScore = when {
                         diff <= 1.8 -> 95
                         diff <= 4.0 -> 65
-                        diff <= 8.0 -> 30
-                        diff <= 14.0 -> -10
-                        else -> -45
+                        else -> 20
                     }
                 }
 
@@ -259,7 +258,7 @@ class LyricsRepository(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = 7000
                 readTimeout = 7000
-                setRequestProperty("User-Agent", "YTLyricsCapsule-Android/1.2 (https://github.com/kamaJe122/YTLyricsCapsule)")
+                setRequestProperty("User-Agent", "YTLyricsCapsule-Android/1.3 (https://github.com/kamaJe122/YTLyricsCapsule)")
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode in 200..299) {
@@ -323,5 +322,11 @@ class LyricsRepository(context: Context) {
                 .put("lines", arr)
             cacheFileFor(track).writeText(root.toString(), Charsets.UTF_8)
         }
+    }
+
+    private companion object {
+        /** Same recording on LRCLIB vs YouTube Music normally differs by ≤ 2–3 s. */
+        const val MAX_EXACT_DURATION_DIFF_SEC = 5.0
+        const val MAX_SEARCH_DURATION_DIFF_SEC = 6.0
     }
 }

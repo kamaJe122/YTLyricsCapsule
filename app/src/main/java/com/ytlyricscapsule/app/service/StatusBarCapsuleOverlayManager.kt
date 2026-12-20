@@ -98,9 +98,9 @@ object StatusBarCapsuleOverlayManager {
             }
 
             if (activePillView == null) {
-                createAndAttachOverlay(hostContext, targetType, settings, displayText, state.lineProgress)
+                createAndAttachOverlay(hostContext, targetType, settings, displayText, state.lineProgress, state.currentLineDurationMs)
             } else {
-                updateExistingOverlay(hostContext, settings, displayText, state.lineProgress)
+                updateExistingOverlay(hostContext, settings, displayText, state.lineProgress, state.currentLineDurationMs)
             }
         }
     }
@@ -110,12 +110,13 @@ object StatusBarCapsuleOverlayManager {
         windowType: Int,
         settings: CapsuleSettings,
         text: String,
-        lineProgress: Float
+        lineProgress: Float,
+        lineDurationMs: Long
     ) {
         val wm = hostContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val pillView = CapsulePillView(hostContext).apply {
             applySettings(settings)
-            updateLyric(text, lineProgress)
+            updateLyric(text, lineProgress, lineDurationMs)
             setOnClickListener {
                 if (!settings.touchPassThrough) {
                     openCurrentMusicApp(hostContext.applicationContext)
@@ -137,14 +138,15 @@ object StatusBarCapsuleOverlayManager {
         hostContext: Context,
         settings: CapsuleSettings,
         text: String,
-        lineProgress: Float
+        lineProgress: Float,
+        lineDurationMs: Long
     ) {
         val pill = activePillView ?: return
         val wm = activeWindowManager ?: return
         val oldParams = activeParams ?: return
 
         pill.applySettings(settings)
-        pill.updateLyric(text, lineProgress)
+        pill.updateLyric(text, lineProgress, lineDurationMs)
 
         val newGravity = resolveWindowGravity(settings.horizontalAnchor)
         val newX = dpToPx(hostContext, settings.xOffsetDp)
