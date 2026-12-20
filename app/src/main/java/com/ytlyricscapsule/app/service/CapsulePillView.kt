@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.SystemClock
@@ -56,6 +57,12 @@ class CapsulePillView(context: Context) : View(context) {
     private var marqueeStartUptimeMs: Long = SystemClock.uptimeMillis()
     /** How long the current lyric line lasts in the song (0 = unknown). */
     private var lineDurationMs: Long = 0L
+
+    /** Front-camera cutout in screen coordinates; text and progress bar skip over it. */
+    private var cameraCutoutScreen: Rect? = null
+    /** When true (centered capsule) widen the capsule by the camera gap so lyric space is not lost. */
+    private var reserveCameraGap: Boolean = false
+    private val screenLoc = IntArray(2)
     private val eqAnimator = ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
         duration = 1100L
         repeatCount = ValueAnimator.INFINITE
@@ -96,6 +103,41 @@ class CapsulePillView(context: Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * Sets the front-camera cutout to avoid (screen coordinates), or null for none.
+     * [reserveGap] widens the capsule by the gap, used when the capsule is centered on the camera.
+     */
+    fun setCameraCutout(cutoutScreen: Rect?, reserveGap: Boolean) {
+        val changed = cutoutScreen != cameraCutoutScreen || reserveGap != reserveCameraGap
+        cameraCutoutScreen = cutoutScreen?.let { Rect(it) }
+        reserveCameraGap = reserveGap && cutoutScreen != null
+        if (changed) {
+            requestLayout()
+            invalidate()
+        }
+    }
+
+    private fun cameraGapWidthPx(): Float {
+        val r = cameraCutoutScreen ?: return 0f
+        return r.width() + CAMERA_MARGIN_DP * 2 * resources.displayMetrics.density
+    }
+
+    /**
+     * The camera hole's horizontal range in this view's own coordinates, with margin,
+     * or null when the capsule does not overlap the camera.
+     */
+    private fun cameraGapInView(w: Float, h: Float): Pair<Float, Float>? {
+        val r = cameraCutoutScreen ?: return null
+        getLocationOnScreen(screenLoc)
+        val top = screenLoc[1].toFloat()
+        if (r.bottom <= top || r.top >= top + h) return null
+        val margin = dp(CAMERA_MARGIN_DP)
+        val start = r.left - screenLoc[0] - margin
+        val end = r.right - screenLoc[0] + margin
+        if (end <= 0f || start >= w) return null
+        return start to end
+    }
+
     fun updateLyric(text: String, progress: Float, lineDurationMs: Long = 0L) {
         val textChanged = text != lyricText
         lyricText = text
@@ -124,9 +166,12 @@ class CapsulePillView(context: Context) : View(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val iconZonePx = dp(22f)
         val rightPadPx = dp(10f)
-        val desiredWidth = (iconZonePx + measuredTextWidth + rightPadPx).toInt()
-        val minWidth = dp(64f).toInt()
-        val finalWidth = desiredWidth.coerceIn(minWidth, maxCapsuleWidthPx)
+        val gapPx = if (reserveCameraGap) cameraGapWidthPx() else 0f
+        // Centered on the camera: grow symmetrically so the text on both sides fits.
+        val desiredWidth = (iconZonePx + measuredTextWidth + rightPadPx + gapPx).toInt()
+        val minWidth = (dp(64f) + gapPx).toInt()
+        val maxWidth = (maxCapsuleWidthPx + gapPx).toInt()
+        val finalWidth = desiredWidth.coerceIn(minWidth, maxWidth)
         setMeasuredDimension(finalWidth, capsuleHeightPx)
     }
 
@@ -164,26 +209,51 @@ class CapsulePillView(context: Context) : View(context) {
         // 3. Clipped Lyric Text (with automatic smooth horizontal scroll if longer than capsule)
         val textStartX = dp(22f)
         val textEndX = w - dp(8f)
-        val availableWidth = max(1f, textEndX - textStartX)
+        // The part of the text area hidden by the front camera (if the capsule sits over it).
+        val gap = cameraGapInView(w, h)?.let { (gs, ge) ->
+            val s = gs.coerceIn(textStartX, textEndX)
+            val e = ge.coerceIn(textStartX, textEndX)
+            if (e - s > 1f) s to e else null
+        }
+        val gapWidth = gap?.let { it.second - it.first } ?: 0f
+        val availableWidth = max(1f, textEndX - textStartX - gapWidth)
 
         val fontMetrics = textPaint.fontMetrics
         val baselineY = h / 2f - (fontMetrics.ascent + fontMetrics.descent) / 2f - if (showProgressBar) dp(0.8f) else 0f
 
-        canvas.save()
-        canvas.clipRect(textStartX, 0f, textEndX, h)
         val overflow = measuredTextWidth - availableWidth
-        if (overflow <= dp(2f)) {
-            canvas.drawText(lyricText, textStartX, baselineY, textPaint)
+        val textX = if (overflow <= dp(2f)) {
+            textStartX
         } else {
-            val offset = computeMarqueeOffset(overflow + dp(6f))
-            canvas.drawText(lyricText, textStartX - offset, baselineY, textPaint)
             // Keep frames coming while scrolling even if the EQ animator is paused.
             postInvalidateOnAnimation()
+            textStartX - computeMarqueeOffset(overflow + dp(6f))
         }
-        canvas.restore()
+        if (gap == null) {
+            canvas.save()
+            canvas.clipRect(textStartX, 0f, textEndX, h)
+            canvas.drawText(lyricText, textX, baselineY, textPaint)
+            canvas.restore()
+        } else {
+            // Text "jumps" over the camera: the left side shows the start of the text, the right
+            // side continues right where it left off, so no character is hidden behind the lens.
+            canvas.save()
+            canvas.clipRect(textStartX, 0f, gap.first, h)
+            canvas.drawText(lyricText, textX, baselineY, textPaint)
+            canvas.restore()
+            canvas.save()
+            canvas.clipRect(gap.second, 0f, textEndX, h)
+            canvas.drawText(lyricText, textX + gapWidth, baselineY, textPaint)
+            canvas.restore()
+        }
 
         // 4. Optional Bottom Karaoke Line-Progress Indicator inside Capsule
         if (showProgressBar && w > dp(40f)) {
+            val barGap = cameraGapInView(w, h)
+            canvas.save()
+            if (barGap != null) {
+                canvas.clipOutRect(barGap.first, 0f, barGap.second, h)
+            }
             val inset = radius * 0.65f
             val barHeight = dp(1.8f)
             val barTop = h - barHeight - dp(1.5f)
@@ -196,6 +266,7 @@ class CapsulePillView(context: Context) : View(context) {
                 progressRect.set(inset, barTop, inset + activeWidth, barTop + barHeight)
                 canvas.drawRoundRect(progressRect, barHeight / 2f, barHeight / 2f, accentPaint)
             }
+            canvas.restore()
         }
     }
 
@@ -235,5 +306,6 @@ class CapsulePillView(context: Context) : View(context) {
         const val MARQUEE_START_DELAY_MS = 500L
         const val MARQUEE_END_HOLD_MS = 400L
         const val MARQUEE_LOOP_HOLD_MS = 1500L
+        const val CAMERA_MARGIN_DP = 4f
     }
 }

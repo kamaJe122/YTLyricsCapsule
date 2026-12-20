@@ -17,7 +17,7 @@ enum class CapsuleMode(val title: String, val subtitle: String) {
 
 enum class CapsuleHorizontalAnchor(val label: String) {
     LEFT("靠左對齊（狀態列左半邊）"),
-    CENTER("置中對齊"),
+    CENTER("置中對齊（自動避開前鏡頭）"),
     RIGHT("靠右對齊（狀態列右半邊）")
 }
 
