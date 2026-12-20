@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -117,6 +118,7 @@ object StatusBarCapsuleOverlayManager {
         val pillView = CapsulePillView(hostContext).apply {
             applySettings(settings)
             updateLyric(text, lineProgress, lineDurationMs)
+            applyCameraAvoidance(this, wm, settings)
             setOnClickListener {
                 if (!settings.touchPassThrough) {
                     openCurrentMusicApp(hostContext.applicationContext)
@@ -147,6 +149,7 @@ object StatusBarCapsuleOverlayManager {
 
         pill.applySettings(settings)
         pill.updateLyric(text, lineProgress, lineDurationMs)
+        applyCameraAvoidance(pill, wm, settings)
 
         val newGravity = resolveWindowGravity(settings.horizontalAnchor)
         val newX = dpToPx(hostContext, settings.xOffsetDp)
@@ -164,6 +167,29 @@ object StatusBarCapsuleOverlayManager {
             oldParams.flags = desiredFlags
             runCatching { wm.updateViewLayout(pill, oldParams) }
         }
+    }
+
+    /**
+     * Gives the capsule the front-camera cutout so the lyrics skip over the lens.
+     * When centered, the capsule is also widened by the camera gap (Dynamic-Island style).
+     */
+    private fun applyCameraAvoidance(pill: CapsulePillView, wm: WindowManager, settings: CapsuleSettings) {
+        val cutout = topCameraCutout(wm)
+        pill.setCameraCutout(cutout, reserveGap = settings.horizontalAnchor == CapsuleHorizontalAnchor.CENTER)
+    }
+
+    private var cachedCutoutRotation: Int = -1
+    private var cachedCutout: Rect? = null
+
+    @Suppress("DEPRECATION")
+    private fun topCameraCutout(wm: WindowManager): Rect? {
+        val display = runCatching { wm.defaultDisplay }.getOrNull() ?: return null
+        val rotation = display.rotation
+        if (rotation == cachedCutoutRotation) return cachedCutout
+        val rect = runCatching { display.cutout?.boundingRectTop }.getOrNull()
+        cachedCutout = rect?.takeIf { !it.isEmpty }?.let { Rect(it) }
+        cachedCutoutRotation = rotation
+        return cachedCutout
     }
 
     private fun buildLayoutParams(
