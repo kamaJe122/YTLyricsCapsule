@@ -3,4 +3,7 @@
     <string name="notification_listener_label">YT 歌詞小膠囊（音樂播放偵測）</string>
     <string name="accessibility_service_label">YT 歌詞小膠囊（左上角狀態列顯示）</string>
     <string name="accessibility_service_description">僅用於在螢幕左上角狀態列繪製即時同步歌詞小膠囊，不讀取任何螢幕文字或個人資料。</string>
+    <string name="tile_label">歌詞膠囊</string>
+    <string name="tile_on">已開啟</string>
+    <string name="tile_off">已關閉</string>
 </resources>

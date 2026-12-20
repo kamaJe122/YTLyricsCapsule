@@ -112,7 +112,9 @@ data class CapsuleSettings(
     val supportYtMusicOfficial: Boolean = true,
     val supportYtMusicRevanced: Boolean = true,
     val supportYoutubeVideo: Boolean = true,
-    val supportOtherMusicApps: Boolean = false
+    val supportOtherMusicApps: Boolean = false,
+    /** When true, only YouTube Music (official + ReVanced/RVX forks) can start the lyrics capsule. */
+    val onlyYtMusic: Boolean = true
 )
 
 data class TrackInfo(
@@ -160,6 +162,8 @@ data class CapsuleUiState(
     val nextLineText: String = "",
     val nativeChipShortText: String = "",
     val lineProgress: Float = 0f,
+    /** Duration of the currently sung line (ms); 0 when unknown. Drives marquee scroll speed. */
+    val currentLineDurationMs: Long = 0L,
     val songProgress: Float = 0f,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,

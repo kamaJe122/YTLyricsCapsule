@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -42,6 +43,12 @@ object LiveUpdateCapsuleManager {
             dismissedTrackKey = trackKey
             isCurrentlyPosted = false
         }
+    }
+
+    /** Make the next sync re-post immediately (e.g. after a notification button changed a setting). */
+    fun forceRepost() {
+        lastPostElapsedMs = 0L
+        lastPostedLineText = ""
     }
 
     fun resetDismissal() {
@@ -137,10 +144,19 @@ object LiveUpdateCapsuleManager {
             }
         }
 
+        val offsetLabel = when {
+            settings.lyricOffsetMs == 0 -> ""
+            settings.lyricOffsetMs > 0 -> " · 歌詞提前 %.1f 秒".format(settings.lyricOffsetMs / 1000f)
+            else -> " · 歌詞延後 %.1f 秒".format(-settings.lyricOffsetMs / 1000f)
+        }
+
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_lyrics_note)
             .setContentTitle(lineText)
-            .setContentText("${track.cleanTitle} • ${track.cleanArtist}")
+            .setContentText("${track.cleanTitle} • ${track.cleanArtist}$offsetLabel")
+            .addAction(buildControlAction(context, CapsuleControlReceiver.ACTION_LYRICS_LATER, "⏪ 歌詞慢 0.5s", 201))
+            .addAction(buildControlAction(context, CapsuleControlReceiver.ACTION_LYRICS_EARLIER, "歌詞快 0.5s ⏩", 202))
+            .addAction(buildControlAction(context, CapsuleControlReceiver.ACTION_TURN_OFF, "✕ 關閉膠囊", 203))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -205,6 +221,25 @@ object LiveUpdateCapsuleManager {
         }
         nm.createNotificationChannel(channel)
         channelCreated = true
+    }
+
+    private fun buildControlAction(
+        context: Context,
+        action: String,
+        title: String,
+        requestCode: Int
+    ): Notification.Action {
+        val pi = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, CapsuleControlReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Action.Builder(
+            Icon.createWithResource(context, R.drawable.ic_lyrics_note),
+            title,
+            pi
+        ).build()
     }
 
     private fun buildTapIntent(context: Context, sourcePackage: String): PendingIntent {

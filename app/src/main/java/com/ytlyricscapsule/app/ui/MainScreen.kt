@@ -133,6 +133,7 @@ fun MainScreen(
                     checked = settings.enabled,
                     onCheckedChange = { checked ->
                         SettingsRepository.update { it.copy(enabled = checked) }
+                        com.ytlyricscapsule.app.service.CapsuleToggleTileService.requestRefresh(context)
                     }
                 )
             }
@@ -1115,6 +1116,15 @@ private fun SupportedPlayersCard(settings: CapsuleSettings) {
             )
 
             SettingToggleRow(
+                title = "只在 YouTube Music 播放時啟動",
+                subtitle = "開啟後，YouTube 影片與其他播放器一律不會跳出歌詞膠囊",
+                checked = settings.onlyYtMusic,
+                onCheckedChange = { v -> SettingsRepository.update { it.copy(onlyYtMusic = v) } }
+            )
+
+            HorizontalDivider(color = Color(0x1FFFFFFF))
+
+            SettingToggleRow(
                 title = "YouTube Music（官方版）",
                 subtitle = "com.google.android.apps.youtube.music",
                 checked = settings.supportYtMusicOfficial,
@@ -1128,19 +1138,21 @@ private fun SupportedPlayersCard(settings: CapsuleSettings) {
                 onCheckedChange = { v -> SettingsRepository.update { it.copy(supportYtMusicRevanced = v) } }
             )
 
-            SettingToggleRow(
-                title = "YouTube / YouTube ReVanced（MV 音樂影片）",
-                subtitle = "自動過濾 Official MV / 唱片公司頻道雜訊並抓取同步歌詞",
-                checked = settings.supportYoutubeVideo,
-                onCheckedChange = { v -> SettingsRepository.update { it.copy(supportYoutubeVideo = v) } }
-            )
+            if (!settings.onlyYtMusic) {
+                SettingToggleRow(
+                    title = "YouTube / YouTube ReVanced（MV 音樂影片）",
+                    subtitle = "自動過濾 Official MV / 唱片公司頻道雜訊並抓取同步歌詞",
+                    checked = settings.supportYoutubeVideo,
+                    onCheckedChange = { v -> SettingsRepository.update { it.copy(supportYoutubeVideo = v) } }
+                )
 
-            SettingToggleRow(
-                title = "允許其他所有音樂播放器",
-                subtitle = "Spotify、Apple Music、Poweramp 等標準媒體通知",
-                checked = settings.supportOtherMusicApps,
-                onCheckedChange = { v -> SettingsRepository.update { it.copy(supportOtherMusicApps = v) } }
-            )
+                SettingToggleRow(
+                    title = "允許其他所有音樂播放器",
+                    subtitle = "Spotify、Apple Music、Poweramp 等標準媒體通知",
+                    checked = settings.supportOtherMusicApps,
+                    onCheckedChange = { v -> SettingsRepository.update { it.copy(supportOtherMusicApps = v) } }
+                )
+            }
         }
     }
 }

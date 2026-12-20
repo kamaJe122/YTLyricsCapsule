@@ -12,6 +12,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 object SettingsRepository {
+    private val YT_MUSIC_OFFICIAL = setOf("com.google.android.apps.youtube.music")
+    private val YT_MUSIC_FORKS = setOf(
+        "app.revanced.android.apps.youtube.music",
+        "app.rvx.android.apps.youtube.music",
+        "com.vanced.android.apps.youtube.music"
+    )
+
     private const val PREFS_NAME = "yt_lyrics_capsule_prefs"
     private lateinit var prefs: SharedPreferences
 
@@ -32,6 +39,13 @@ object SettingsRepository {
 
     fun isPackageAllowed(packageName: String): Boolean {
         val s = _settings.value
+        if (s.onlyYtMusic) {
+            return when (packageName) {
+                in YT_MUSIC_OFFICIAL -> s.supportYtMusicOfficial
+                in YT_MUSIC_FORKS -> s.supportYtMusicRevanced
+                else -> false
+            }
+        }
         return when (packageName) {
             "com.google.android.apps.youtube.music" -> s.supportYtMusicOfficial
             "app.revanced.android.apps.youtube.music",
@@ -73,7 +87,8 @@ object SettingsRepository {
             supportYtMusicOfficial = prefs.getBoolean("support_ytm_official", true),
             supportYtMusicRevanced = prefs.getBoolean("support_ytm_revanced", true),
             supportYoutubeVideo = prefs.getBoolean("support_yt_video", true),
-            supportOtherMusicApps = prefs.getBoolean("support_other_apps", false)
+            supportOtherMusicApps = prefs.getBoolean("support_other_apps", false),
+            onlyYtMusic = prefs.getBoolean("only_yt_music", true)
         )
     }
 
@@ -97,6 +112,7 @@ object SettingsRepository {
             .putBoolean("support_ytm_revanced", s.supportYtMusicRevanced)
             .putBoolean("support_yt_video", s.supportYoutubeVideo)
             .putBoolean("support_other_apps", s.supportOtherMusicApps)
+            .putBoolean("only_yt_music", s.onlyYtMusic)
             .apply()
     }
 }
