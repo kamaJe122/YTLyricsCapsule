@@ -138,6 +138,22 @@ class CapsulePillView(context: Context) : View(context) {
         return start to end
     }
 
+    private var paused = false
+
+    /** Paused: freeze the equalizer, stop the marquee at the start and dim the text slightly. */
+    fun setPaused(value: Boolean) {
+        if (value == paused) return
+        paused = value
+        if (paused) {
+            eqAnimator.pause()
+        } else {
+            marqueeStartUptimeMs = SystemClock.uptimeMillis()
+            if (isAttachedToWindow) { if (eqAnimator.isPaused) eqAnimator.resume() else if (!eqAnimator.isStarted) eqAnimator.start() }
+        }
+        alpha = if (paused) 0.72f else 1f
+        invalidate()
+    }
+
     fun updateLyric(text: String, progress: Float, lineDurationMs: Long = 0L) {
         val textChanged = text != lyricText
         lyricText = text
@@ -156,6 +172,7 @@ class CapsulePillView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (!eqAnimator.isStarted) eqAnimator.start()
+        if (paused) eqAnimator.pause()
     }
 
     override fun onDetachedFromWindow() {
@@ -222,7 +239,7 @@ class CapsulePillView(context: Context) : View(context) {
         val baselineY = h / 2f - (fontMetrics.ascent + fontMetrics.descent) / 2f - if (showProgressBar) dp(0.8f) else 0f
 
         val overflow = measuredTextWidth - availableWidth
-        val textX = if (overflow <= dp(2f)) {
+        val textX = if (overflow <= dp(2f) || paused) {
             textStartX
         } else {
             // Keep frames coming while scrolling even if the EQ animator is paused.

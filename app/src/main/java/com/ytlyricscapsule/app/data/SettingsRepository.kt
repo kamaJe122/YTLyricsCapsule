@@ -88,7 +88,9 @@ object SettingsRepository {
             supportYtMusicRevanced = prefs.getBoolean("support_ytm_revanced", true),
             supportYoutubeVideo = prefs.getBoolean("support_yt_video", true),
             supportOtherMusicApps = prefs.getBoolean("support_other_apps", false),
-            onlyYtMusic = prefs.getBoolean("only_yt_music", true)
+            onlyYtMusic = prefs.getBoolean("only_yt_music", true),
+            convertToTraditional = prefs.getBoolean("convert_to_traditional", true),
+            keepCapsuleWhenPaused = prefs.getBoolean("keep_capsule_when_paused", true)
         )
     }
 
@@ -113,6 +115,8 @@ object SettingsRepository {
             .putBoolean("support_yt_video", s.supportYoutubeVideo)
             .putBoolean("support_other_apps", s.supportOtherMusicApps)
             .putBoolean("only_yt_music", s.onlyYtMusic)
+            .putBoolean("convert_to_traditional", s.convertToTraditional)
+            .putBoolean("keep_capsule_when_paused", s.keepCapsuleWhenPaused)
             .apply()
     }
 }

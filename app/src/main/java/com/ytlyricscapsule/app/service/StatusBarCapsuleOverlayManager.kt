@@ -36,6 +36,7 @@ object StatusBarCapsuleOverlayManager {
     private var activeWindowType: Int = 0
     private var activeParams: WindowManager.LayoutParams? = null
     private var currentSourcePackage: String = ""
+    private var pausedNow: Boolean = false
 
     fun onAccessibilityServiceConnected(service: AccessibilityService) {
         mainHandler.post {
@@ -62,8 +63,9 @@ object StatusBarCapsuleOverlayManager {
 
     fun sync(appContext: Context, state: CapsuleUiState, settings: CapsuleSettings) {
         mainHandler.post {
+            val visibleState = state.isPlaying || (state.isPaused && settings.keepCapsuleWhenPaused)
             val shouldShowCustom = settings.enabled &&
-                state.isPlaying &&
+                visibleState &&
                 state.track != null &&
                 (settings.capsuleMode == CapsuleMode.CUSTOM_OVERLAY_ONLY ||
                     settings.capsuleMode == CapsuleMode.DUAL_SMART)
@@ -93,6 +95,7 @@ object StatusBarCapsuleOverlayManager {
                 removeOverlayInternal()
             }
 
+            pausedNow = !state.isPlaying
             currentSourcePackage = state.track?.packageName.orEmpty()
             val displayText = state.currentLineText.ifBlank {
                 "${state.track?.cleanTitle.orEmpty()} • ${state.track?.cleanArtist.orEmpty()}"
@@ -118,6 +121,7 @@ object StatusBarCapsuleOverlayManager {
         val pillView = CapsulePillView(hostContext).apply {
             applySettings(settings)
             updateLyric(text, lineProgress, lineDurationMs)
+            setPaused(pausedNow)
             applyCameraAvoidance(this, wm, settings)
             setOnClickListener {
                 if (!settings.touchPassThrough) {
@@ -149,6 +153,7 @@ object StatusBarCapsuleOverlayManager {
 
         pill.applySettings(settings)
         pill.updateLyric(text, lineProgress, lineDurationMs)
+        pill.setPaused(pausedNow)
         applyCameraAvoidance(pill, wm, settings)
 
         val newGravity = resolveWindowGravity(settings.horizontalAnchor)

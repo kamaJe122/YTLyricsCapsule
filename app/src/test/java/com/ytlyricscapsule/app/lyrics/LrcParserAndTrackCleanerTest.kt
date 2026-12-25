@@ -87,4 +87,30 @@ class LrcParserAndTrackCleanerTest {
         val last = LrcParser.findActiveLine(lines, 25_000L, "測試")!!
         assertEquals(null, last.nextChangeAtMs)
     }
+
+    @Test
+    fun `merges original and translation that share a timestamp`() {
+        val lines = LrcParser.parseSyncedLrc(
+            "[00:12.00]夜に駆ける\n[00:12.00]向夜晚奔去\n[00:16.00]沈むように\n[00:16.00]像是沉沒"
+        )
+        assertEquals(2, lines.size)
+        assertEquals("夜に駆ける / 向夜晚奔去", LrcParser.findActiveLine(lines, 13_000L)!!.currentText)
+    }
+
+    @Test
+    fun `counts down a long instrumental break instead of showing the old line`() {
+        val lines = LrcParser.parseSyncedLrc("[00:30.00]最後一句\n[01:20.00]第二段")
+        // Still singing: the line stays
+        assertEquals("最後一句", LrcParser.findActiveLine(lines, 31_000L)!!.currentText)
+        // 40s later: countdown to the next line (80s - 70s = 10s)
+        val gap = LrcParser.findActiveLine(lines, 70_000L)!!
+        assertEquals("♪ 間奏 · 10 秒", gap.currentText)
+        assertEquals("第二段", gap.nextText)
+        assertEquals(71_000L, gap.nextChangeAtMs)
+        // Just before: ready hint
+        assertTrue(LrcParser.findActiveLine(lines, 79_500L)!!.currentText.startsWith("♪ 準備"))
+        // Short pauses between lines are not treated as a break
+        val normal = LrcParser.parseSyncedLrc("[00:10.00]一\n[00:14.00]二")
+        assertEquals("一", LrcParser.findActiveLine(normal, 13_500L)!!.currentText)
+    }
 }

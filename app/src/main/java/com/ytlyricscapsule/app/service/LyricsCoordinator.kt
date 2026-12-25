@@ -5,7 +5,9 @@ import android.os.SystemClock
 import com.ytlyricscapsule.app.data.SettingsRepository
 import com.ytlyricscapsule.app.lyrics.LrcParser
 import com.ytlyricscapsule.app.lyrics.LyricsRepository
+import com.ytlyricscapsule.app.lyrics.LyricsTextCleaner
 import com.ytlyricscapsule.app.model.CapsuleUiState
+import com.ytlyricscapsule.app.model.PAUSED_CAPSULE_TIMEOUT_MS
 import com.ytlyricscapsule.app.model.LyricLine
 import com.ytlyricscapsule.app.model.LyricsLoadStatus
 import com.ytlyricscapsule.app.model.TrackInfo
@@ -42,6 +44,11 @@ object LyricsCoordinator {
     // Real media session state
     private var activeTrack: TrackInfo? = null
     private var isSessionActive: Boolean = false
+    private var isPaused: Boolean = false
+    private var pauseTimeoutJob: Job? = null
+    /** Song whose paused capsule already timed out: stays hidden until playback resumes. */
+    private var pauseExpiredTrackKey: String? = null
+    private var lastConvertSetting: Boolean? = null
     private var isAdvancing: Boolean = false
     private var basePositionMs: Long = 0L
     private var baseUpdateElapsedMs: Long = 0L
@@ -87,6 +94,12 @@ object LyricsCoordinator {
         if (settingsWatchJob == null) {
             settingsWatchJob = scope.launch {
                 SettingsRepository.settings.collect { settings ->
+                    // Re-apply the Simplified→Traditional choice to the current song (cache hit, fast).
+                    val previous = lastConvertSetting
+                    lastConvertSetting = settings.convertToTraditional
+                    if (previous != null && previous != settings.convertToTraditional && !isDemoRunning) {
+                        activeTrack?.let { triggerLyricsFetch(it) }
+                    }
                     recomputeTickAndDispatch(settings.lyricOffsetMs)
                 }
             }
@@ -175,7 +188,8 @@ object LyricsCoordinator {
         lastPositionUpdateElapsedMs: Long,
         speed: Float,
         livePositionProvider: (() -> Long?)?,
-        forceRefetch: Boolean = false
+        forceRefetch: Boolean = false,
+        isPaused: Boolean = false
     ) {
         init(context)
 
@@ -198,6 +212,22 @@ object LyricsCoordinator {
 
         activeTrack = track
         this.isSessionActive = isSessionActive
+        val wasPaused = this.isPaused
+        if (isSessionActive) pauseExpiredTrackKey = null
+        this.isPaused = isPaused && track != null && !isSessionActive &&
+            pauseExpiredTrackKey != track.identityKey
+        if (!this.isPaused) {
+            pauseTimeoutJob?.cancel()
+        } else if (!wasPaused) {
+            // Keep the frozen capsule for a while, then hide it so it doesn't sit there all day.
+            pauseTimeoutJob?.cancel()
+            pauseTimeoutJob = scope.launch {
+                delay(PAUSED_CAPSULE_TIMEOUT_MS)
+                this@LyricsCoordinator.isPaused = false
+                pauseExpiredTrackKey = activeTrack?.identityKey
+                recomputeTickAndDispatch(SettingsRepository.settings.value.lyricOffsetMs)
+            }
+        }
         this.isAdvancing = isAdvancing
         basePositionMs = max(0L, reportedPositionMs)
         baseUpdateElapsedMs = effectiveAnchorElapsed
@@ -260,7 +290,13 @@ object LyricsCoordinator {
 
         val repo = lyricsRepository ?: return
         fetchJob = scope.launch {
-            val status = repo.fetchLyrics(track)
+            val status = repo.fetchLyrics(track).let { s ->
+                if (s is LyricsLoadStatus.Loaded) {
+                    s.copy(lines = LyricsTextCleaner.clean(s.lines, track, SettingsRepository.settings.value.convertToTraditional))
+                } else {
+                    s
+                }
+            }
             if (!isDemoRunning && activeTrack?.identityKey == track.identityKey) {
                 _uiState.value = _uiState.value.copy(lyricsStatus = status)
                 recomputeTickAndDispatch(SettingsRepository.settings.value.lyricOffsetMs)
@@ -373,6 +409,7 @@ object LyricsCoordinator {
 
         _uiState.value = _uiState.value.copy(
             isPlaying = isSessionActive,
+            isPaused = isPaused,
             isDemoMode = false,
             track = track,
             currentLineText = currentText,
