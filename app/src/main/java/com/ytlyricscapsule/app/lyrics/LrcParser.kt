@@ -49,11 +49,35 @@ object LrcParser {
         }
 
         // Keep genuine timed entries (must contain at least one non-empty lyric line)
-        val sorted = entries
-            .sortedBy { it.startTimeMs }
-            .distinctBy { "${it.startTimeMs}_${it.text}" }
+        val sorted = mergeSameTimestamp(
+            entries
+                .sortedBy { it.startTimeMs } // stable: keeps file order within one timestamp
+                .distinctBy { "${it.startTimeMs}_${it.text}" }
+        )
 
         return if (sorted.any { it.text.isNotBlank() }) sorted else emptyList()
+    }
+
+    /**
+     * Bilingual LRC files (common for Japanese / Korean songs) give the original line and its
+     * translation the same timestamp. Showing only one of them hid the original, so lines that
+     * share a timestamp are joined as "原文 / 翻譯" in file order.
+     */
+    private fun mergeSameTimestamp(sorted: List<LyricLine>): List<LyricLine> {
+        val merged = ArrayList<LyricLine>(sorted.size)
+        for (line in sorted) {
+            val last = merged.lastOrNull()
+            if (last != null && last.startTimeMs == line.startTimeMs) {
+                merged[merged.lastIndex] = when {
+                    line.text.isBlank() -> last
+                    last.text.isBlank() -> line
+                    else -> last.copy(text = "${last.text} / ${line.text}")
+                }
+            } else {
+                merged.add(line)
+            }
+        }
+        return merged
     }
 
     data class ActiveLineMatch(
@@ -121,6 +145,29 @@ object LrcParser {
         val current = lines[foundIdx]
         val nextNonBlank = lines.subList(foundIdx + 1, lines.size).firstOrNull { it.text.isNotBlank() }
         val immediateNext = lines.getOrNull(foundIdx + 1)
+
+        // Long instrumental break: once the line has had time to be sung, or during a blank spacer
+        // line, show "♪ 間奏 · 23 秒" counting down to the next sung line instead of a stale lyric.
+        if (nextNonBlank != null) {
+            val sungUntil = current.startTimeMs + estimatedSingMs(current.text)
+            val gapStart = if (current.text.isBlank()) current.startTimeMs else sungUntil
+            val gapMs = nextNonBlank.startTimeMs - gapStart
+            if (gapMs >= MIN_INSTRUMENTAL_GAP_MS && positionMs >= gapStart) {
+                return instrumentalMatch(foundIdx, gapStart, nextNonBlank, positionMs)
+            }
+            if (gapMs >= MIN_INSTRUMENTAL_GAP_MS && immediateNext?.text?.isNotBlank() != false) {
+                // Still singing this line: the display changes when the break starts.
+                val span = max(400L, gapStart - current.startTimeMs)
+                return ActiveLineMatch(
+                    index = foundIdx,
+                    currentText = current.text,
+                    nextText = nextNonBlank.text,
+                    lineProgress = ((positionMs - current.startTimeMs).toFloat() / span).coerceIn(0f, 1f),
+                    lineDurationMs = span,
+                    nextChangeAtMs = gapStart
+                )
+            }
+        }
         val endMs = immediateNext?.startTimeMs ?: (current.startTimeMs + 4500L)
         val span = max(400L, endMs - current.startTimeMs)
         val progress = ((positionMs - current.startTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
@@ -133,6 +180,34 @@ object LrcParser {
             lineProgress = progress,
             lineDurationMs = span,
             nextChangeAtMs = immediateNext?.startTimeMs
+        )
+    }
+
+    private const val MIN_INSTRUMENTAL_GAP_MS = 8_000L
+    private const val READY_HINT_MS = 1_200L
+
+    /** Rough time to sing a line: ~0.35s per character, between 3s and 8s. */
+    private fun estimatedSingMs(text: String): Long =
+        (text.trim().length * 350L).coerceIn(3_000L, 8_000L)
+
+    private fun instrumentalMatch(index: Int, gapStart: Long, next: LyricLine, positionMs: Long): ActiveLineMatch {
+        val remainingMs = next.startTimeMs - positionMs
+        val span = max(1L, next.startTimeMs - gapStart)
+        val progress = ((positionMs - gapStart).toFloat() / span).coerceIn(0f, 1f)
+        if (remainingMs <= READY_HINT_MS) {
+            return ActiveLineMatch(index, "♪ 準備：${next.text}", next.text, progress, READY_HINT_MS, next.startTimeMs)
+        }
+        val seconds = (remainingMs + 999L) / 1000L
+        // Next change: when the countdown drops a second, or when the "準備" hint starts.
+        val nextTick = next.startTimeMs - (seconds - 1L) * 1000L
+        val readyAt = next.startTimeMs - READY_HINT_MS
+        return ActiveLineMatch(
+            index = index,
+            currentText = "♪ 間奏 · $seconds 秒",
+            nextText = next.text,
+            lineProgress = progress,
+            lineDurationMs = span,
+            nextChangeAtMs = min(nextTick, readyAt).coerceAtLeast(positionMs + 1L)
         )
     }
 

@@ -114,8 +114,14 @@ data class CapsuleSettings(
     val supportYoutubeVideo: Boolean = true,
     val supportOtherMusicApps: Boolean = false,
     /** When true, only YouTube Music (official + ReVanced/RVX forks) can start the lyrics capsule. */
-    val onlyYtMusic: Boolean = true
+    val onlyYtMusic: Boolean = true,
+    /** Convert Simplified Chinese lyrics to Traditional (Japanese / Traditional lyrics are left as is). */
+    val convertToTraditional: Boolean = true,
+    /** Keep showing the current line while paused (hidden after [PAUSED_CAPSULE_TIMEOUT_MS]). */
+    val keepCapsuleWhenPaused: Boolean = true
 )
+
+const val PAUSED_CAPSULE_TIMEOUT_MS = 5 * 60_000L
 
 data class TrackInfo(
     val packageName: String,
@@ -156,6 +162,8 @@ sealed class LyricsLoadStatus {
 
 data class CapsuleUiState(
     val isPlaying: Boolean = false,
+    /** Track is loaded but paused (recently): the capsule may stay on screen, frozen. */
+    val isPaused: Boolean = false,
     val isDemoMode: Boolean = false,
     val track: TrackInfo? = null,
     val currentLineText: String = "",

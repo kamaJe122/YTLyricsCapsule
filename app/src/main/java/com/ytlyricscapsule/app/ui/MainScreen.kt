@@ -1110,10 +1110,26 @@ private fun SupportedPlayersCard(settings: CapsuleSettings) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "支援自動跑歌詞的應用程式",
+                text = "歌詞顯示與支援的播放器",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
+
+            SettingToggleRow(
+                title = "簡體歌詞自動轉成繁體",
+                subtitle = "日文歌與原本就是繁體的歌詞不會被轉換",
+                checked = settings.convertToTraditional,
+                onCheckedChange = { v -> SettingsRepository.update { it.copy(convertToTraditional = v) } }
+            )
+
+            SettingToggleRow(
+                title = "暫停時保留膠囊",
+                subtitle = "停在目前這一句，暫停超過 5 分鐘才自動隱藏",
+                checked = settings.keepCapsuleWhenPaused,
+                onCheckedChange = { v -> SettingsRepository.update { it.copy(keepCapsuleWhenPaused = v) } }
+            )
+
+            HorizontalDivider(color = Color(0x1FFFFFFF))
 
             SettingToggleRow(
                 title = "只在 YouTube Music 播放時啟動",

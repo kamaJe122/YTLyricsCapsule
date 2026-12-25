@@ -258,7 +258,7 @@ class LyricsRepository(context: Context) {
                 requestMethod = "GET"
                 connectTimeout = 7000
                 readTimeout = 7000
-                setRequestProperty("User-Agent", "YTLyricsCapsule-Android/1.3 (https://github.com/kamaJe122/YTLyricsCapsule)")
+                setRequestProperty("User-Agent", "YTLyricsCapsule-Android/1.4 (https://github.com/kamaJe122/YTLyricsCapsule)")
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode in 200..299) {

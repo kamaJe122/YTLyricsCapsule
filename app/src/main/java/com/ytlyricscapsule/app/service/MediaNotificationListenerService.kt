@@ -197,6 +197,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
         )
 
         val isSessionActive = playbackState?.isSessionVisible() == true
+        val isPaused = playbackState?.state == PlaybackState.STATE_PAUSED
         val isAdvancing = playbackState?.state == PlaybackState.STATE_PLAYING
         val reportedPos = playbackState?.position?.takeIf { it >= 0L } ?: 0L
         val lastUpdateElapsed = playbackState?.lastPositionUpdateTime?.coerceAtLeast(0L) ?: 0L
@@ -206,6 +207,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
             context = applicationContext,
             track = track,
             isSessionActive = isSessionActive,
+            isPaused = isPaused,
             isAdvancing = isAdvancing,
             reportedPositionMs = reportedPos,
             lastPositionUpdateElapsedMs = lastUpdateElapsed,
