@@ -73,6 +73,7 @@ import com.ytlyricscapsule.app.model.CapsuleSettings
 import com.ytlyricscapsule.app.model.CapsuleThemeStyle
 import com.ytlyricscapsule.app.model.CapsuleUiState
 import com.ytlyricscapsule.app.model.LyricsLoadStatus
+import com.ytlyricscapsule.app.permission.AppPermissions
 import com.ytlyricscapsule.app.service.LyricsCoordinator
 import com.ytlyricscapsule.app.util.PermissionHelper
 import com.ytlyricscapsule.app.util.PermissionSnapshot
@@ -452,6 +453,14 @@ private fun PermissionsSetupCard(
                         onClick = { PermissionHelper.openPromotedNotificationsSettings(context) }
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = { AppPermissions.open(context) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("查看全部權限")
             }
 
             if (!permissions.notificationListenerGranted || (needsCustomOverlay && !permissions.accessibilityOverlayGranted)) {

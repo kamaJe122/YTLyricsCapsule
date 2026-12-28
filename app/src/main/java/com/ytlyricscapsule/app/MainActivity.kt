@@ -18,12 +18,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ytlyricscapsule.app.data.SettingsRepository
+import com.ytlyricscapsule.app.permission.AppPermissions
 import com.ytlyricscapsule.app.service.LyricsCoordinator
 import com.ytlyricscapsule.app.ui.MainScreen
 import com.ytlyricscapsule.app.ui.YTLyricsCapsuleTheme
 import com.ytlyricscapsule.app.util.PermissionHelper
 
 class MainActivity : ComponentActivity() {
+
+    /** 每一版第一次打開時，把還沒開的權限一次列出來 */
+    override fun onResume() {
+        super.onResume()
+        if (AppPermissions.due(this) > 0) AppPermissions.open(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
