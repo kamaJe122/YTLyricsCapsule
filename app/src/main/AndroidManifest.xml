@@ -45,6 +45,14 @@
             </intent-filter>
         </activity>
 
+        <!-- 還沒開的權限（每次更新後第一次打開 App 時檢查；設定頁也能打開） -->
+        <activity
+            android:name=".permission.PermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.YTLyricsCapsule.Permission" />
+
         <!-- MediaSession & Notification Listener for YouTube Music / ReVanced / YouTube -->
         <service
             android:name=".service.MediaNotificationListenerService"
